@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A monitor for monitor-hub. It logs in to SEI through SEI's REST module (`mod-wssei`) with the owner's
 account, lists the processes of the watched units every `POLL_INTERVAL`, and records what changed as
 events in Postgres. The hub reads those events and sends the notifications. The monitor is written in
-Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.7.0`)
+Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.7.1`)
 and speaks the hub's monitor protocol 1.
 
 The hub's executor runs the image in a container of its own, as user 65532 with a read-only root
@@ -99,7 +99,7 @@ skipping.
 - `tests/support/proxy.rs` is a TCP proxy that stops forwarding when told to. Two lock tests in
   `tests/store.rs` use it and wait out the whole 30 s loss limit, so that binary takes about 33 s.
 - The conformance command for `tests/conformance.rs`: the binary named by `MONITOR_CONFORMANCE`, or
-  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.9.0`, which also checks
+  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.9.1`, which also checks
   `Watch` on the real binary, and `settings.json` and `validate-settings` in the repository's
   directory.
 - `tests/settings.rs` runs the SDK testkit on the same file and validator, and checks that
@@ -119,7 +119,7 @@ No test talks to a real SEI. `tests/support/fake_sei.rs` and its modules are a p
 release's fake server.
 
 CI: `.github/workflows/ci.yml` runs fmt and clippy in one job and `cargo test --locked` in another,
-with a `postgres:18-alpine` service, Go 1.27.4 (the version `monitor-conformance` v0.9.0 asks for)
+with a `postgres:18-alpine` service, Go 1.27.2
 and the conformance command installed. `.github/workflows/docker.yml` builds the image for amd64
 and arm64 and publishes it to `ghcr.io/itztas/sei-monitor` on every run that is not a pull request.
 A `v*` tag publishes the version tags (`2.6.0` and `2.6`), only the default branch moves `latest`

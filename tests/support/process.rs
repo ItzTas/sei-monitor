@@ -84,7 +84,7 @@ pub fn spawn_monitor(env: &[(&str, &str)]) -> RunningMonitor {
     handshake(child, temp, None, Vec::new())
 }
 
-/// The document goes on descriptor 3; failure messages show stderr without its secrets.
+/// The document goes in a file; failure messages show stderr without its secrets.
 pub fn spawn_monitor_with_document(env: &[(&str, &str)], document: &Value) -> RunningMonitor {
     let temp = ShortTempDir::new();
     let bytes = serde_json::to_vec(document).expect("encode the document");
@@ -429,7 +429,7 @@ fn collected(text: &Receiver<String>) -> String {
 
 fn handshake_socket(line: &str) -> Option<PathBuf> {
     let fields: Vec<&str> = line.trim().split('|').collect();
-    let ["1", "2", "unix", socket, "grpc"] = fields[..] else {
+    let ["1", "1", "unix", socket, "grpc"] = fields[..] else {
         return None;
     };
     Some(PathBuf::from(socket))

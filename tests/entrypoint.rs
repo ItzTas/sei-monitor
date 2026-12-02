@@ -996,7 +996,7 @@ async fn a_rejected_login_reaches_the_hub_as_a_signal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_monitor_reads_its_configuration_from_the_descriptor() {
+async fn the_monitor_reads_its_configuration_from_the_document_file() {
     let Some(database) = migrated_database().await else {
         return;
     };

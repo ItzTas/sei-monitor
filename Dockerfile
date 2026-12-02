@@ -59,3 +59,4 @@ USER 65532:65532
 HEALTHCHECK NONE
 
 ENTRYPOINT ["/monitor/sei-monitor"]
+CMD ["monitor"]

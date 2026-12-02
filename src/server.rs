@@ -372,26 +372,33 @@ fn proto_value(value: Value) -> ProtoValue {
 
 #[cfg(test)]
 mod tests {
+    use sea_orm_migration::MigratorTrait;
     use serde_json::{Value, json};
 
     use super::process_link;
+    use crate::migration::Migrator;
 
-    #[test]
-    fn monitor_json_matches_the_contract() {
-        let manifest: Value = serde_json::from_str(include_str!(concat!(
+    fn manifest() -> Value {
+        serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/monitor.json"
         )))
-        .expect("monitor.json is JSON");
+        .expect("monitor.json is JSON")
+    }
 
+    #[test]
+    fn monitor_json_matches_the_contract() {
         assert_eq!(
-            manifest,
-            json!({
-                "protocol_version": 2,
-                "name": "sei",
-                "command": ["sei-monitor", "monitor"],
-                "apk": [],
-            })
+            manifest(),
+            json!({"protocol_version": 1, "name": "sei", "data_version": 2})
+        );
+    }
+
+    #[test]
+    fn data_version_counts_the_migrations() {
+        assert_eq!(
+            manifest()["data_version"],
+            json!(Migrator::migrations().len())
         );
     }
 

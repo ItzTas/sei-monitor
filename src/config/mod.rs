@@ -130,14 +130,14 @@ impl SettingsDocument {
     }
 }
 
-/// The hub's descriptor when it names one, else the environment. The SDK reads the descriptor once
-/// per process.
+/// The hub's document file when `MONITOR_HUB_CONFIG_FILE` names one, else the environment. The SDK
+/// reads the file once per process and deletes it.
 pub fn load_document() -> Result<Source, ConfigError> {
     Source::document(config::load(SETTINGS)?)
 }
 
 /// The environment restricted to `names`, so a variable the command does not read cannot refuse
-/// it. It never reads the descriptor.
+/// it. It never reads the document file.
 pub fn operator_source(names: &[&str]) -> Result<Source, ConfigError> {
     operator_source_from(names, |name| std::env::var_os(name))
 }

@@ -7,12 +7,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A monitor for monitor-hub. It logs in to SEI through SEI's REST module (`mod-wssei`) with the owner's
 account, lists the processes of the watched units every `POLL_INTERVAL`, and records what changed as
 events in Postgres. The hub reads those events and sends the notifications. The monitor is written in
-Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.5.0`).
+Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.7.0`)
+and speaks the hub's monitor protocol 1.
 
-The image does not run on its own. It holds `/monitor/monitor.json`, `/monitor/settings.json` and
-`/monitor/sei-monitor`, and the hub's image build copies that directory in. Release `1.0.0` was a
-standalone Go service with its own notifications, feed, API and web page. Its code is gone from the
-tree.
+The hub's executor runs the image in a container of its own, as user 65532 with a read-only root
+filesystem. The image holds `/monitor/monitor.json`, `/monitor/settings.json` and the program
+`/monitor/sei-monitor`, which is the `ENTRYPOINT`, with `CMD ["monitor"]`. The executor runs
+`validate-settings` by putting it in place of `CMD`. Release `1.0.0` was a standalone Go service
+with its own notifications, feed, API and web page. Its code is gone from the tree.
 
 ## Code
 
@@ -96,7 +98,7 @@ skipping.
 - `tests/support/proxy.rs` is a TCP proxy that stops forwarding when told to. Two lock tests in
   `tests/store.rs` use it and wait out the whole 30 s loss limit, so that binary takes about 33 s.
 - The conformance command for `tests/conformance.rs`: the binary named by `MONITOR_CONFORMANCE`, or
-  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.7.0`, which also checks
+  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.9.0`, which also checks
   `Watch` on the real binary, and `settings.json` and `validate-settings` in the repository's
   directory.
 - `tests/settings.rs` runs the SDK testkit on the same file and validator, and checks that
@@ -116,10 +118,10 @@ No test talks to a real SEI. `tests/support/fake_sei.rs` and its modules are a p
 release's fake server.
 
 CI: `.github/workflows/ci.yml` runs fmt and clippy in one job and `cargo test --locked` in another,
-with a `postgres:18-alpine` service, Go 1.27.2 (`.prototools` pins the same version) and the
-conformance command installed. `.github/workflows/docker.yml` builds the image for amd64 and arm64
-and publishes it to `ghcr.io/itztas/sei-monitor` on every run that is not a pull request. A `v*`
-tag publishes the version tags (`2.5.0` and `2.5`), only the default branch moves `latest`
+with a `postgres:18-alpine` service, Go 1.27.4 (the version `monitor-conformance` v0.9.0 asks for)
+and the conformance command installed. `.github/workflows/docker.yml` builds the image for amd64
+and arm64 and publishes it to `ghcr.io/itztas/sei-monitor` on every run that is not a pull request.
+A `v*` tag publishes the version tags (`2.5.0` and `2.5`), only the default branch moves `latest`
 (`flavor: latest=false` keeps the semver rules from moving it too), and every image gets a `sha-`
 tag.
 
@@ -149,15 +151,15 @@ on). `settings.json` (embedded as `config::SETTINGS`) declares each one as a top
 after it in lower case, with `env` set to the variable's name. The monitor never reads a `.env`.
 
 The configuration is one document. `config::load_document` calls the SDK's
-`monitor_hub_sdk::config::load`: it reads the document from the descriptor named by
-`MONITOR_HUB_CONFIG_FD` when the hub hands one over, once per process, and closes it. Without one
-it builds the same document from the environment through the SDK's env bridge. The hub releases
-up to v0.3.0 hand over no document and pass the variables without the prefix, so today the monitor
-always takes the bridge. `SettingsDocument` is the document's shape: 14 `Option<String>` fields
-with `deny_unknown_fields`. A document it refuses gives one problem with an empty path, `the
-configuration document does not match settings.json`. A secret field (`sei_password`,
-`database_url`) holding neither text nor `null` gives `must be string` on its path, checked before
-serde, whose errors quote the value. The reader then looks each value up by the variable's name.
+`monitor_hub_sdk::config::load`: it reads the document from the file named by
+`MONITOR_HUB_CONFIG_FILE`, once per process, and deletes it. The hub hands one over at every start
+and to `validate-settings`. Without one (by hand, in the tests, under the conformance command) it
+builds the same document from the environment through the SDK's env bridge. `SettingsDocument` is
+the document's shape: 14 `Option<String>` fields with `deny_unknown_fields`. A document it refuses
+gives one problem with an empty path, `the configuration document does not match settings.json`. A
+secret field (`sei_password`, `database_url`) holding neither text nor `null` gives `must be
+string` on its path, checked before serde, whose errors quote the value. The reader then looks each
+value up by the variable's name.
 
 Defaults live only in `settings.json`. A value that is empty after Go's trim, such as one made only
 of spaces, takes the declared default. `config::Config::load` collects every problem and reports
@@ -216,8 +218,10 @@ The secrets come only as values. Under the hub, `SEI__SEI_PASSWORD_FILE` and
 `SEI__DATABASE_URL_FILE` name a file that the hub reads and puts in the document, so the monitor
 never reads a file for a setting. There is no password command.
 
-The hub also passes `PATH`, `TZ`, `TMPDIR` and `MONITOR_HUB_DATA_DIR`. The monitor ignores `TZ` and
-the data directory and keeps all its state in Postgres. It runs no external program.
+Under the hub the environment holds `MONITOR_HUB_CONFIG_FILE`, `MONITOR_HUB_DATA_DIR=/data`, the
+hub's `TZ`, go-plugin's variables and every `SEI__` variable no field declares, without the prefix.
+The hub passes neither `PATH` nor `TMPDIR`, and the monitor needs neither. It ignores `TZ` and the
+data directory, keeps all its state in Postgres, and runs no external program.
 
 ## Module map
 
@@ -267,18 +271,19 @@ tests/                      one file per area; tests/support/ holds the fake SEI
 
 ## Process contract
 
-- The hub starts `sei-monitor monitor` with its cookie variable. Started any other way, or with no
-  command, the binary prints the SDK's `NOT_LAUNCHED_BY_HUB` text on stderr and exits 1.
+- The executor runs the image's `ENTRYPOINT` and `CMD`, `/monitor/sei-monitor monitor`, with the
+  hub's cookie variable. Started any other way, or with no command, the binary prints the SDK's
+  `NOT_LAUNCHED_BY_HUB` text on stderr and exits 1.
 - Stdout carries only the handshake line. Logs go to stderr as JSON lines.
 - `sei-monitor validate-settings` answers the hub without the cookie. It loads the document the way
-  start-up does (descriptor or environment), runs `Config::load` and then, on a configuration that
+  start-up does (file or environment), runs `Config::load` and then, on a configuration that
   loads, the `DATABASE_URL` checks of start-up (`store::check_database_url`, which builds the
   connection options and connects to nothing). It prints `{"problems":[...]}` with one
   `{"path","message"}` per problem and exits 0 or 1. It never opens a connection (neither SEI nor
   Postgres), takes no lock, builds no runtime, starts no log, and writes nothing on stderr or to
   disk. No message carries a password or `DATABASE_URL`.
-- `orgs`, `test-login` and `diagnose` never read the descriptor. Each one builds its document from
-  the environment restricted to the variables it reads (`config::operator_source` with
+- `orgs`, `test-login` and `diagnose` never read the document file. Each one builds its document
+  from the environment restricted to the variables it reads (`config::operator_source` with
   `ORGS_VARIABLES` or `SEI_VARIABLES`), so a variable it does not read cannot stop it.
 - Start-up reads the configuration, takes the database writer lock (a Postgres advisory lock on a
   connection of its own), applies the migrations with `sea-orm-migration` on that connection, opens
@@ -463,8 +468,10 @@ Two locks guard the events:
   the database again. A login rejection that 2.1 recorded still holds the first 2.2 start,
   which makes no login.
 - A schema change is a new module in `src/migration/` and a new entry at the end of
-  `Migrator::migrations`. **Never edit a migration that already exists, nor the files in
-  `sql/schema/`**: they are the first migration's input.
+  `Migrator::migrations`, and it raises `data_version` in `monitor.json` in the same commit:
+  `data_version` is the number of migrations (`data_version_counts_the_migrations`), and the hub
+  refuses to go back to an image with a lower one. **Never edit a migration that already exists,
+  nor the files in `sql/schema/`**: they are the first migration's input.
 - Start-up runs the migrations on the writer lock's connection, in one transaction that first
   checks that the connection still holds the lock. Each migration's own transaction becomes a
   savepoint inside it, and a run that fails records nothing. No migration can leave that

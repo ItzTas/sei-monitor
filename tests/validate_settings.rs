@@ -333,7 +333,7 @@ fn a_secret_of_another_type_never_reaches_the_answer() {
 }
 
 #[test]
-fn a_document_on_descriptor_3_gives_the_same_answers() {
+fn a_document_in_a_file_gives_the_same_answers() {
     let base = Base::start();
 
     for env in [base.env(), invalid_env(&base)] {

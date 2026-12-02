@@ -447,7 +447,7 @@ fn names_where(fields: &[Field], keep: impl Fn(&Field) -> bool) -> BTreeSet<&str
 }
 
 #[test]
-fn the_declaration_is_version_2() {
+fn every_field_is_named_after_its_variable() {
     let fields = declared();
 
     let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();

@@ -32,27 +32,28 @@ message for every process you had before; reports start with the second check.
 
 ## How monitor-hub runs it
 
-The image `ghcr.io/itztas/sei-monitor` holds three files: `/monitor/monitor.json`,
-`/monitor/settings.json` and the static binary `/monitor/sei-monitor`, built for amd64 and arm64.
-The hub's `monitors.json` names the image, and the hub's image build copies `/monitor/` to
-`/opt/monitor-hub/monitors/sei/`. The manifest tells the hub to run `sei-monitor monitor`:
+The image `ghcr.io/itztas/sei-monitor` is built for amd64 and arm64. The hub's executor runs it in
+a container of its own, as user 65532 with a read-only root filesystem, on the networks listed in
+the executor's `EXECUTOR_NETWORKS`. Those networks must reach SEI and the monitor's Postgres. The
+image holds `/monitor/monitor.json`, `/monitor/settings.json` and the static program
+`/monitor/sei-monitor`, which is the image's `ENTRYPOINT`, with `CMD ["monitor"]`. The manifest:
 
 ```json
-{"protocol_version":2,"name":"sei","command":["sei-monitor","monitor"],"apk":[]}
+{"protocol_version":1,"name":"sei","data_version":2}
 ```
 
-The monitor needs no Alpine package. It carries its own TLS roots and time zone table.
+`data_version` is the number of database migrations the monitor runs. The hub refuses to move back
+to an image with a lower number than the highest it has run, because an older monitor cannot read
+what a newer migration wrote.
 
-Set the monitor's variables in the hub's `.env` with the `SEI__` prefix: `SEI__SEI_URL`,
-`SEI__DATABASE_URL` and so on. The hub gives the monitor only the variables with that prefix, with
-the prefix removed, plus its own `PATH`, `TZ`, `TMPDIR` and `MONITOR_HUB_DATA_DIR`. A misspelled
-name is not an error: the monitor never sees it.
+The monitor needs nothing else in the image. It carries its own TLS roots and time zone table.
 
-The monitor reads its settings as one configuration document, whose fields `settings.json`
-declares. A hub that hands documents over passes it at every start on the descriptor named by
-`MONITOR_HUB_CONFIG_FD`, and the monitor reads it once, at start-up, and closes it. The hub
-releases up to v0.3.0 hand over no document. They pass the `SEI__` variables without the prefix,
-as above, and the monitor builds the same document from them.
+Install it from the hub's settings page or with `POST /api/monitors` and the image (the hub's deploy
+guide shows both). Set the monitor's settings in the hub's `.env` with the `SEI__` prefix:
+`SEI__SEI_URL`, `SEI__DATABASE_URL` and so on. At every start the hub builds one configuration
+document from the fields `settings.json` declares, writes it to a file and passes the file's path
+in `MONITOR_HUB_CONFIG_FILE`. The monitor reads it once, at start-up, and deletes it. A misspelled
+name is not an error: no field takes it, and the monitor ignores it.
 
 Run the image by hand and it prints that the hub did not launch it, then exits with code 1.
 
@@ -105,8 +106,8 @@ the call again.
 
 Set these in the hub's `.env` with the `SEI__` prefix. `settings.json` declares each variable as a
 field named after it in lower case: `sei_url` for `SEI_URL`, and so on. The hub's settings page,
-which comes in a later hub release, will change every field. Saving on the page will restart the
-monitor, and with the right password each restart is one login. A value made only of spaces takes
+`/settings/sei`, changes every field. Saving on the page restarts the monitor, and with the right
+password each restart is one login. A value made only of spaces takes
 the default.
 
 A bad value stops the monitor at start-up with one `fatal` line in the hub's log that lists every
@@ -304,33 +305,26 @@ cost one login each run and don't look at a rejection the monitor recorded, so w
 each run is one more rejected login. `diagnose` stops at the first rejected login instead of trying
 the remaining calls.
 
-Run them inside the hub's container, where the binary lives. They read the same variables as the
-monitor, without the `SEI__` prefix. This copies the hub's `SEI__` variables to the plain names
-inside the container and removes every other variable except `PATH`, so the command never sees the
-hub's other settings. No secret shows up on a command
-line:
+Run them from the monitor's image, since the hub's image does not hold the program. Take `<image>`
+from the `image` field of `GET /api/monitors`, and add `--network <network>` when SEI is reachable
+only from one of the executor's networks. The argument after the image replaces `monitor`, and the
+variables carry the values without the `SEI__` prefix. `docker run` copies a variable from your
+shell when you name it without a value, so the password stays off the command line:
 
 ```sh
-cd /opt/stacks/monitor-hub
-docker compose exec monitor-hub sh -c '
-names="SEI_URL SEI_API_URL SEI_USERNAME SEI_PASSWORD SEI_ORG SEI_UNITS SEI_TIMEZONE SEI_CONCURRENCY"
-for name in $names; do
-  eval "value=\${SEI__$name-}"
-  [ -z "$value" ] || export "$name=$value"
-done
-for name in $(env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p"); do
-  case " PATH $names " in *" $name "*) ;; *) unset "$name" ;; esac
-done
-exec /opt/monitor-hub/monitors/sei/sei-monitor "$@"' sei test-login
+read -rs SEI_PASSWORD
+SEI_URL=<SEI address> SEI_USERNAME=<username> SEI_ORG=<agency> SEI_PASSWORD=$SEI_PASSWORD \
+  docker run --rm -e SEI_URL -e SEI_USERNAME -e SEI_ORG -e SEI_PASSWORD <image> test-login
 ```
 
 Put `orgs` or `diagnose` in place of `test-login` at the end. Ctrl+C stops a command with exit
 code 130.
 
 The commands read only the environment, never a configuration document, and each one reads only
-its own variables: `orgs` reads `SEI_URL`, and `test-login` and `diagnose` read the names in
-`names` above. A value saved only on the hub's settings page, once there is one, never reaches
-them, so the script above stays the way to run them.
+its own variables: `orgs` reads `SEI_URL`, and `test-login` and `diagnose` read `SEI_URL`,
+`SEI_API_URL`, `SEI_USERNAME`, `SEI_PASSWORD`, `SEI_ORG`, `SEI_UNITS`, `SEI_TIMEZONE` and
+`SEI_CONCURRENCY`. A value saved only on the hub's settings page never reaches them, so pass it
+with `-e` too.
 
 `validate-settings` is for the hub. It reads the configuration the way the monitor's start does,
 from the document or from the environment, and prints one JSON object that lists every problem
@@ -442,8 +436,8 @@ data, but it leaves a new `goose_db_version` table behind; drop it by hand.
   `webpki-root-certs` crate), not the system's. Each request has a 30-second total limit, reads at
   most 16 MiB of a body, and errors never include addresses that may carry a token. API calls
   refuse redirects.
-- The image has no shell and no other program, and runs as user 65532. Inside the hub the monitor
-  runs as the hub's user, in the hub's hardened container.
+- The image has no shell and no other program. The hub's executor runs it as user 65532 with a
+  read-only root filesystem, no Linux capabilities and no new privileges.
 - Getting a database connection has a 10-second limit, and each query of the store 20 seconds. The
   monitor asks Postgres to send TCP keepalives on its connections, and it checks the connection that
   holds its lock every half second. The connection to Postgres is not encrypted, so keep the

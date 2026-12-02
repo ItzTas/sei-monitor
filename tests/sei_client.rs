@@ -1,9 +1,7 @@
 mod support;
 
-use std::future::{Future, ready};
+use std::future::Future;
 use std::io::Write;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,7 +14,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
-use sei_monitor::password::{CommandFailure, PasswordCommandError, PasswordSource, StaticPassword};
 use sei_monitor::secret::Secret;
 use sei_monitor::sei::{
     Client, Credentials, ErrorKind, Options, PROCESS_PAGE_SIZE, Process, ProcessQuery, SeiError,
@@ -30,49 +27,6 @@ const USER_AGENT: &str = "sei-monitor/test";
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const SEVENTEEN_MIB: usize = 17 << 20;
 
-struct CountingPassword {
-    calls: AtomicUsize,
-    password: Result<&'static str, ()>,
-}
-
-impl CountingPassword {
-    fn returning(password: &'static str) -> Arc<CountingPassword> {
-        Arc::new(CountingPassword {
-            calls: AtomicUsize::new(0),
-            password: Ok(password),
-        })
-    }
-
-    fn failing() -> Arc<CountingPassword> {
-        Arc::new(CountingPassword {
-            calls: AtomicUsize::new(0),
-            password: Err(()),
-        })
-    }
-
-    fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-}
-
-impl PasswordSource for CountingPassword {
-    fn password(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Result<Secret, PasswordCommandError>> + Send + '_>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let answer = self
-            .password
-            .map(|password| Secret::new(password.to_owned()))
-            .map_err(|()| PasswordCommandError {
-                program: "pass".to_owned(),
-                exit_code: 1,
-                stderr_bytes: 0,
-                failure: CommandFailure::Exit,
-            });
-        Box::pin(ready(answer))
-    }
-}
-
 fn options(fake: &FakeSei, timeout: Duration) -> Options {
     Options {
         user_agent: USER_AGENT.to_owned(),
@@ -81,7 +35,7 @@ fn options(fake: &FakeSei, timeout: Duration) -> Options {
     }
 }
 
-fn client_with(fake: &FakeSei, password: Arc<dyn PasswordSource>) -> Client {
+fn client_with(fake: &FakeSei, password: Secret) -> Client {
     let credentials = Credentials {
         username: USERNAME.to_owned(),
         password,
@@ -94,8 +48,8 @@ fn client(fake: &FakeSei) -> Client {
     client_with(fake, static_password(PASSWORD))
 }
 
-fn static_password(password: &str) -> Arc<dyn PasswordSource> {
-    Arc::new(StaticPassword(Secret::new(password.to_owned())))
+fn static_password(password: &str) -> Secret {
+    Secret::new(password.to_owned())
 }
 
 fn processes(numbers: impl IntoIterator<Item = u32>) -> Vec<FakeProcess> {
@@ -202,8 +156,7 @@ async fn version() {
 async fn expired_token_is_renewed_once_and_the_call_repeated() {
     let fake = FakeSei::start();
     fake.set_processes(UNIT_NUPROC, processes([1, 2]));
-    let password = CountingPassword::returning(PASSWORD);
-    let client = client_with(&fake, password.clone());
+    let client = client(&fake);
     bounded(client.processes(UNIT_NUPROC))
         .await
         .expect("first listing");
@@ -222,7 +175,6 @@ async fn expired_token_is_renewed_once_and_the_call_repeated() {
         assert_eq!(ids(&listed), [9001, 9002]);
     }
     assert_eq!(fake.logins(), 2);
-    assert_eq!(password.calls(), 2);
 }
 
 #[tokio::test]
@@ -274,25 +226,6 @@ async fn call_rejected_again_after_the_renewal_is_returned() {
     assert_eq!(error.kind(), Some(ErrorKind::Unauthorized));
     assert_eq!(fake.logins(), 2);
     assert_eq!(fake.calls(ROUTE_PROCESSES), 2);
-}
-
-#[tokio::test]
-async fn password_source_failure_is_not_an_invalid_credential() {
-    let fake = FakeSei::start();
-    let password = CountingPassword::failing();
-    let client = client_with(&fake, password.clone());
-
-    let error = bounded(client.processes(UNIT_NUPROC))
-        .await
-        .expect_err("the password source fails");
-
-    assert_eq!(error.kind(), Some(ErrorKind::PasswordCommand));
-    assert_eq!(
-        error.to_string(),
-        "sei: /autenticar: SEI_PASSWORD_CMD: pass exited with code 1"
-    );
-    assert_eq!(fake.calls(ROUTE_LOGIN), 0);
-    assert_eq!(password.calls(), 1);
 }
 
 #[tokio::test]

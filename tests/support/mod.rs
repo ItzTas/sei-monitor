@@ -11,7 +11,6 @@ pub mod schema;
 
 pub use postgres::{Database, database};
 
-use std::io;
 use std::time::Duration;
 
 use monitor_hub_sdk::Signals;
@@ -43,15 +42,10 @@ pub async fn pending_signal(signals: &mut Signals) -> Option<i64> {
         .ok()
 }
 
-pub fn ci() -> bool {
-    std::env::var_os("CI").is_some_and(|value| !value.is_empty())
-}
-
 pub fn normalized_sei_url(raw: &str) -> String {
     let raw = raw.to_owned();
     let source = Source {
         lookup: Box::new(move |name| (name == "SEI_URL").then(|| raw.clone())),
-        read_file: Box::new(|_| Err(io::ErrorKind::NotFound.into())),
     };
     load_sei_url(&source).unwrap_or_else(|error| panic!("normalize the SEI address: {error}"))
 }

@@ -3,9 +3,7 @@ mod support;
 use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
-use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use monitor_hub_sdk::NOT_LAUNCHED_BY_HUB;
@@ -31,9 +29,7 @@ use support::process::{
     spawn_monitor, spawn_monitor_with_document, terminate,
 };
 use support::schema::goose_era_database;
-use support::{
-    Database, SIGNAL_WAIT, ci, database, database_url_as, login_role, migrated_database,
-};
+use support::{Database, SIGNAL_WAIT, database, database_url_as, login_role, migrated_database};
 
 const EXIT_LIMIT: Duration = Duration::from_secs(30);
 const STOP_LIMIT: Duration = Duration::from_secs(2);
@@ -110,30 +106,6 @@ fn assert_hidden(texts: &[&str], secrets: &[&str]) {
             assert!(!text.contains(value), "text {index} shows secret {secret}");
         }
     }
-}
-
-// The skip of FakeProgramDir::create in src/config/tests.rs.
-fn runs_programs(dir: &Path) -> bool {
-    let probe = dir.join("probe");
-    fs::write(&probe, "#!/bin/sh\n").expect("write the probe");
-    fs::set_permissions(&probe, fs::Permissions::from_mode(0o700))
-        .expect("make the probe executable");
-    let err = match std::process::Command::new(&probe).status() {
-        Ok(_) => return true,
-        Err(err) => err,
-    };
-    if err.kind() != ErrorKind::PermissionDenied {
-        panic!("run the probe in {}: {err}", dir.display());
-    }
-    let notice = format!(
-        "the programs in {} cannot be executed (is the temporary directory mounted noexec?)",
-        dir.display()
-    );
-    if ci() {
-        panic!("{notice}, and CI is set");
-    }
-    eprintln!("skipping: {notice}");
-    false
 }
 
 async fn until<T, F: Future<Output = Option<T>>>(
@@ -1114,57 +1086,4 @@ async fn a_recorded_rejection_holds_when_the_configuration_comes_from_a_document
     assert!(accepted.accepted, "{accepted:?}");
     assert_eq!(paused.state, i32::from(State::Paused));
     assert_eq!(fake.failed_logins(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_password_command_does_not_inherit_the_document() {
-    let Some(database) = migrated_database().await else {
-        return;
-    };
-    let fake = FakeSei::start();
-    populate(&fake);
-    let dir = ShortTempDir::new();
-    if !runs_programs(dir.path()) {
-        return;
-    }
-    let seen = dir.path().join("seen");
-    let program = dir.path().join("password");
-    fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\ncat /proc/$$/fd/3 > '{}' 2>/dev/null\necho {PASSWORD}\n",
-            seen.display()
-        ),
-    )
-    .expect("write the password program");
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700))
-        .expect("make the password program executable");
-    let mut env = sei_env(&fake, &database.url, PASSWORD);
-    env.retain(|(name, _)| *name != "SEI_PASSWORD");
-    with(
-        &mut env,
-        "SEI_PASSWORD_CMD",
-        program.to_str().expect("a UTF-8 path"),
-    );
-    let mut spawned = start_with_document(&env);
-    let mut client = monitor_client(&spawned.socket).await;
-
-    let done = status_where(&mut spawned, &mut client, "a cycle succeeds", |status| {
-        status.last_success_at.is_some()
-    })
-    .await;
-    drop(client);
-    stop_cleanly(&mut spawned).await;
-
-    assert_hidden(
-        &[&spawned.stderr_text(), &format!("{done:?}")],
-        &[PASSWORD, &database.url],
-    );
-    assert_eq!((fake.calls(ROUTE_LOGIN), fake.logins()), (1, 1));
-    let read = fs::read(&seen).expect("the password program ran");
-    assert!(
-        read.is_empty(),
-        "the password program read {} bytes from descriptor 3",
-        read.len()
-    );
 }

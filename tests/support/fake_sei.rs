@@ -10,6 +10,7 @@ use std::sync::Arc;
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
+use tokio::sync::watch;
 
 use self::server::Server;
 use self::state::{Canned, Shared};
@@ -221,6 +222,13 @@ impl FakeSei {
 
     pub fn stall(&self, route: &str) {
         self.shared.lock().stalled.insert(route.to_owned());
+    }
+
+    /// Calls to `route` wait until the returned sender sends `true`.
+    pub fn hold(&self, route: &str) -> watch::Sender<bool> {
+        let (release, released) = watch::channel(false);
+        self.shared.lock().held.insert(route.to_owned(), released);
+        release
     }
 
     pub fn respond_next(&self, route: &str, status: u16, headers: &[(&str, &str)], body: Vec<u8>) {

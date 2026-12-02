@@ -88,11 +88,11 @@ the call again.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `DATABASE_URL` | | Required, secret. `postgres://user:password@host:port/database?sslmode=disable`, or the same with `postgresql://`. The password is required, a URL with several hosts is refused, and the monitor connects without TLS. `DATABASE_URL_FILE` reads it from a file. |
+| `DATABASE_URL` | | Required, secret. `postgres://user:password@host:port/database?sslmode=disable`, or the same with `postgresql://`. The password is required, a URL with several hosts is refused, and the monitor connects without TLS. See [Secrets](#secrets). |
 | `SEI_URL` | | Required. SEI address, without `/sei` at the end. Must be https; plain http works only for localhost. |
 | `SEI_API_URL` | discovered | Address of the `mod-wssei` API, only if the discovery fails. |
 | `SEI_USERNAME` | | Required. Your SEI login. |
-| `SEI_PASSWORD`, `_FILE`, `_CMD` | | Required, secret. Set exactly one (see [Passwords](#passwords)). |
+| `SEI_PASSWORD` | | Required, secret. See [Secrets](#secrets). |
 | `SEI_ORG` | | Required. Agency acronym or id, as `orgs` lists them. |
 | `SEI_UNITS` | your current unit | Unit acronyms separated by commas, or `all`. |
 | `SEI_TIMEZONE` | `America/Sao_Paulo` | Time zone of the dates SEI shows. Roraima uses `America/Boa_Vista`. |
@@ -105,9 +105,7 @@ the call again.
 
 Set these in the hub's `.env` with the `SEI__` prefix. `settings.json` declares each variable as a
 field named after it in lower case: `sei_url` for `SEI_URL`, and so on. The hub's settings page,
-which comes in a later hub release, will change every field except `SEI_PASSWORD_CMD`,
-`SEI_PASSWORD_FILE` and `DATABASE_URL_FILE`. Those three make the monitor run a program or read a
-file inside the hub's container, so they stay in `.env`. Saving on the page will restart the
+which comes in a later hub release, will change every field. Saving on the page will restart the
 monitor, and with the right password each restart is one login. A value made only of spaces takes
 the default.
 
@@ -115,8 +113,8 @@ A bad value stops the monitor at start-up with one `fatal` line in the hub's log
 problem at once. The hub then restarts it with a back-off until the configuration is fixed. A
 configuration document with a field `settings.json` does not declare, or with a value that is
 neither text nor `null`, is refused with `the configuration document does not match
-settings.json`. `SEI_PASSWORD`, `SEI_PASSWORD_CMD` or `DATABASE_URL` holding such a value gets
-`must be string` instead. Neither message shows the value.
+settings.json`. `SEI_PASSWORD` or `DATABASE_URL` holding such a value gets `must be string`
+instead. Neither message shows the value.
 
 The monitor is stricter about its database than the Go release was. Point `DATABASE_URL` straight
 at Postgres, not at a transaction pooler, and put the host, port, user, password and database in
@@ -142,25 +140,17 @@ the tables and be able to read the `events_id_seq` sequence.
 Keep `SEI_URL`, `SEI_USERNAME` and `SEI_ORG` stable. Together they identify the account in the
 database. A change starts a new account, and its first check is a silent baseline.
 
-### Passwords
+### Secrets
 
-Set exactly one of these:
-
-- `SEI_PASSWORD`: the simplest, and the least safe. Anyone who can inspect the hub's container can
-  read its environment.
-- `SEI_PASSWORD_FILE`: the path of a file that holds the password, such as a Docker secret mounted
-  into the hub's container. The monitor reads it once, at start-up. The hub runs as user 65532, so
-  that user must be able to read the file.
-- `SEI_PASSWORD_CMD`: a command that prints the password. The monitor runs it at every login,
-  without a shell, with a 30-second limit. Its environment leaves out the monitor's secret
-  variables (`SEI_PASSWORD` and `DATABASE_URL`) and the hub's (`AMQP_URL`, `NTFY_TOKEN`,
-  `SMTP_PASSWORD`, `TELEGRAM_TOKEN` and `WEBHOOK_SECRET`), their `_FILE` and `_CMD` forms, and the
-  same names behind a prefix such as `SEI__` or `DIARIO__`. Its program must exist inside the hub's
-  image, which has no password manager; start-up refuses a program it cannot find on `PATH`.
+`SEI_PASSWORD` and `DATABASE_URL` are the monitor's secrets, and it takes each one only as a value
+in its configuration. In the hub's `.env`, set either the value (`SEI__SEI_PASSWORD`) or the path of
+a file that holds it (`SEI__SEI_PASSWORD_FILE`, `SEI__DATABASE_URL_FILE`), such as a Docker secret
+mounted into the hub's container. The hub reads the file and hands the value to the monitor, which
+never reads a file for its settings. There is no password command.
 
 A password with `$` or quotes in the hub's `.env` can reach the monitor changed by the way that file
-is read. That costs one rejected login and a pause, so look at `GET /api/monitors` right after the
-first start.
+is read. That costs one rejected login and a pause, so put such a password in a file, and look at
+`GET /api/monitors` right after the first start.
 
 The session token SEI hands out after the login is a credential too. The monitor keeps it only in
 memory.
@@ -187,7 +177,7 @@ also reads it every 5 minutes, and every 15 seconds while the `Watch` call is do
 | `checking` | | A check is running. |
 | `idle` | | The last check worked. `next_check_at` says when the next one starts. |
 | `paused` | the reason, then what to do | SEI refused the login. See below. |
-| `failing` | the error of the last check | The last check failed: SEI answered with an error or with a page that is not the API's, a unit in `SEI_UNITS` is no longer yours, the password command failed, or the database refused what the check found. Nothing is recorded while this lasts. The monitor tries again after 30 seconds, then a minute, doubling up to the check interval, and goes back to `idle` after the first check that works. |
+| `failing` | the error of the last check | The last check failed: SEI answered with an error or with a page that is not the API's, a unit in `SEI_UNITS` is no longer yours, or the database refused what the check found. Nothing is recorded while this lasts. The monitor tries again after 30 seconds, then a minute, doubling up to the check interval, and goes back to `idle` after the first check that works. |
 | `failing` | `sei-monitor has not reached SEI yet`, with the error when there is one | The monitor has not reached SEI since it started. It tries again with the same back-off. |
 | `failing` | an unknown agency or module | The login page does not list `SEI_ORG`, or neither module address answered like the module. A maintenance or error page in front of SEI looks the same, so the monitor keeps trying with the same back-off; these tries never log in. If the message stays, fix `SEI_ORG` or set `SEI_API_URL`, then restart the hub. |
 | `failing` | `the database is unavailable` | The monitor's database does not answer, or the last read of the events failed. Events wait in the database until it answers. |
@@ -240,12 +230,12 @@ correct password, each monitor restart costs one login.
 
 To resume:
 
-1. Fix the password: in SEI, or in the hub's `.env`, the secret file or the password command.
+1. Fix the password: in SEI, or in the hub's `.env` or the secret file.
 2. Restart the hub so the monitor starts held with the new configuration. After editing `.env`, run
    `docker compose up -d` in the hub's folder (a plain `restart` keeps the old environment);
    otherwise `docker compose restart monitor-hub`. You can skip this step when the monitor already
-   shows the held message and its configuration did not change: you fixed the password in SEI, or
-   it comes from `SEI_PASSWORD_CMD`, which runs at every login.
+   shows the held message and its configuration did not change, because you fixed the password in
+   SEI.
 3. Request a check, with the hub's `API_TOKEN` in a shell variable (the hub's deploy guide shows
    how to set it without writing it into the history) and the hub's port:
 
@@ -316,14 +306,14 @@ the remaining calls.
 
 Run them inside the hub's container, where the binary lives. They read the same variables as the
 monitor, without the `SEI__` prefix. This copies the hub's `SEI__` variables to the plain names
-inside the container and removes every other variable except `PATH`, so the command, and a
-password command it runs, never see the hub's other settings. No secret shows up on a command
+inside the container and removes every other variable except `PATH`, so the command never sees the
+hub's other settings. No secret shows up on a command
 line:
 
 ```sh
 cd /opt/stacks/monitor-hub
 docker compose exec monitor-hub sh -c '
-names="SEI_URL SEI_API_URL SEI_USERNAME SEI_PASSWORD SEI_PASSWORD_FILE SEI_PASSWORD_CMD SEI_ORG SEI_UNITS SEI_TIMEZONE SEI_CONCURRENCY"
+names="SEI_URL SEI_API_URL SEI_USERNAME SEI_PASSWORD SEI_ORG SEI_UNITS SEI_TIMEZONE SEI_CONCURRENCY"
 for name in $names; do
   eval "value=\${SEI__$name-}"
   [ -z "$value" ] || export "$name=$value"
@@ -334,9 +324,8 @@ done
 exec /opt/monitor-hub/monitors/sei/sei-monitor "$@"' sei test-login
 ```
 
-Put `orgs` or `diagnose` in place of `test-login` at the end. When the hub reads the password from
-`SEI__SEI_PASSWORD_FILE` or `SEI__SEI_PASSWORD_CMD`, the command uses the same file or program.
-Ctrl+C stops a command with exit code 130.
+Put `orgs` or `diagnose` in place of `test-login` at the end. Ctrl+C stops a command with exit
+code 130.
 
 The commands read only the environment, never a configuration document, and each one reads only
 its own variables: `orgs` reads `SEI_URL`, and `test-login` and `diagnose` read the names in
@@ -348,8 +337,8 @@ from the document or from the environment, and prints one JSON object that lists
 with the path of its field, such as
 `{"problems":[{"path":"sei_username","message":"SEI_USERNAME is required"}]}`. It exits with 0 when
 the list is empty and 1 otherwise. It refuses a database address that the start would refuse, with
-the same message. It needs no cookie from the hub, never talks to SEI or to the database, never
-runs the password command, and never prints a secret.
+the same message. It needs no cookie from the hub, never talks to SEI or to the database, and
+never prints a secret.
 
 ## Switching from the Go release to the monitor
 
@@ -496,15 +485,15 @@ The monitor was checked against the Go release's own output. These differences a
 - `SEI_TIMEZONE=Local`, `Factory` and `posixrules` are refused. The time zone table is the 2025b
   release built into the binary. It differs from Go's for a few zones outside Brazil, none of them
   Brazilian.
-- A secret that is not valid UTF-8 (the password, `DATABASE_URL`, their files, the output of the
-  password command) is refused without showing it. Go used the raw bytes.
+- A secret that is not valid UTF-8 (the password or `DATABASE_URL`) is refused without showing it.
+  Go used the raw bytes.
+- `SEI_PASSWORD_FILE`, `SEI_PASSWORD_CMD` and `DATABASE_URL_FILE` are gone, and a missing password
+  reads `SEI_PASSWORD is required`. Under the hub, `SEI__SEI_PASSWORD_FILE` and
+  `SEI__DATABASE_URL_FILE` still work, because the hub reads the file.
 - `LOG_LEVEL` takes only the four level names. Go also took slog's offsets, such as `info-4`.
 - A database error reads `error returned from database: <message>`, followed by the server's
   detail and hint when it sends them. Go's error carried pgx's
   `ERROR: <message> (SQLSTATE <code>)`.
-- The password command's environment leaves out `AMQP_URL` and the secret names behind a prefix
-  such as `SEI__`, which Go passed on. Go left out `FEED_TOKEN`, `API_TOKEN` and
-  `POSTGRES_PASSWORD`, its own secrets; the monitor passes them on.
 - The pruning cutoff is computed in UTC, and never deletes an event the hub has not read.
 - The `account_login_failed` event ends with how to resume instead of Go's sentence that a
   restart resumes monitoring.

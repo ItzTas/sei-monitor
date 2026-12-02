@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use sei_monitor::event::{Event, Kind, Payload};
 use sei_monitor::monitor::diff::CurrentUser;
 use sei_monitor::monitor::{Clock, CycleResult, MonitorError, login_failure};
-use sei_monitor::password::StaticPassword;
 use sei_monitor::secret::Secret;
 use sei_monitor::sei::{ApiError, Client, Credentials, ErrorKind, SeiError};
 use sei_monitor::store::{AccountInfo, AccountKey, Store, Trigger};
@@ -328,7 +327,7 @@ async fn a_changed_password_costs_one_rejected_login() {
 async fn canned_process_listing(fake: &FakeSei) -> Vec<u8> {
     let credentials = Credentials {
         username: USERNAME.to_owned(),
-        password: Arc::new(StaticPassword(Secret::new(PASSWORD.to_owned()))),
+        password: Secret::new(PASSWORD.to_owned()),
         org_id: ORG_ID,
     };
     let client = Client::new(&fake.api_url(), credentials, &options(fake));
@@ -1012,7 +1011,7 @@ async fn client_login_error(source: &LoginSource) -> Box<dyn Error + 'static> {
         .unwrap_or(PASSWORD);
     let credentials = Credentials {
         username: USERNAME.to_owned(),
-        password: Arc::new(StaticPassword(Secret::new(password.to_owned()))),
+        password: Secret::new(password.to_owned()),
         org_id: ORG_ID,
     };
     let client = Client::new(&fake.api_url(), credentials, &options(&fake));

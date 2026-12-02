@@ -19,7 +19,6 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-use sei_monitor::password::{PasswordSource, StaticPassword};
 use sei_monitor::secret::Secret;
 use sei_monitor::sei::{
     ErrorKind, Options, Org, SeiError, Session, Target, Unit, connect, discover, list_orgs,
@@ -54,8 +53,8 @@ fn org(id: i64, acronym: &str) -> Org {
     }
 }
 
-fn password() -> Arc<dyn PasswordSource> {
-    Arc::new(StaticPassword(Secret::new(PASSWORD.to_owned())))
+fn password() -> Secret {
+    Secret::new(PASSWORD.to_owned())
 }
 
 fn target(fake: &FakeSei, api_url: String, org: &str) -> Target {

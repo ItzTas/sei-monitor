@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use axum::body::Bytes;
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use chrono_tz::Tz;
+use tokio::sync::watch;
 
 use super::{
     FakeActivity, FakeDocument, FakeProcess, FakeUnit, FakeUser, ORG_ID, PASSWORD, UNIT_GAB,
@@ -60,6 +61,7 @@ pub(super) struct State {
     pub(super) failures: HashMap<String, VecDeque<u16>>,
     pub(super) canned: HashMap<String, VecDeque<Canned>>,
     pub(super) stalled: HashSet<String>,
+    pub(super) held: HashMap<String, watch::Receiver<bool>>,
     pub(super) inactive: bool,
     pub(super) logins: usize,
     pub(super) failed_logins: usize,
@@ -80,6 +82,7 @@ impl State {
             failures: HashMap::new(),
             canned: HashMap::new(),
             stalled: HashSet::new(),
+            held: HashMap::new(),
             inactive: false,
             logins: 0,
             failed_logins: 0,

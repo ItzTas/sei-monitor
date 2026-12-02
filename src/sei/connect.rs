@@ -1,12 +1,10 @@
-use std::sync::Arc;
-
 use super::client::{Client, Credentials};
 use super::discovery::discover;
 use super::errors::SeiError;
 use super::http::Options;
 use super::orgs::resolve_org;
 use super::types::{Org, Session, Unit};
-use crate::password::PasswordSource;
+use crate::secret::Secret;
 
 #[derive(Clone)]
 pub struct Target {
@@ -14,7 +12,7 @@ pub struct Target {
     pub api_url: String,
     pub org: String,
     pub username: String,
-    pub password: Arc<dyn PasswordSource>,
+    pub password: Secret,
 }
 
 #[derive(Clone)]
@@ -31,7 +29,7 @@ pub async fn connect(target: &Target, options: &Options) -> Result<Connection, S
     )?;
     let credentials = Credentials {
         username: target.username.clone(),
-        password: Arc::clone(&target.password),
+        password: target.password.clone(),
         org_id: org.id,
     };
     Ok(Connection {

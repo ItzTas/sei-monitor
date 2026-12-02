@@ -168,6 +168,10 @@ async fn serve_api(shared: Arc<Shared>, api: &'static ApiRoute, request: Request
     if clean_path(request.uri().path()) != request.uri().path() {
         return unrouted(request.method().clone(), request.uri().clone()).await;
     }
+    let held = shared.lock().held.get(api.route).cloned();
+    if let Some(mut released) = held {
+        let _ = released.wait_for(|released| *released).await;
+    }
     let incoming = Incoming::read(request).await;
     let mut state = shared.lock();
     state.record_call(api.route, user_agent(&incoming.headers));

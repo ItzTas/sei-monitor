@@ -129,7 +129,9 @@ tag.
 durations, Go text rules, time zones, the SEI wire format and error classification, the login page,
 event text, the diff, the monitor's texts, a few cycles and the operator commands. The tests read
 them with `include_str!` and must match them. The generator left with the Go code, so the files are
-frozen. A difference is a bug in the Rust code, never a reason to edit a vector.
+frozen. A difference is a bug in the Rust code, never a reason to edit a vector. The tests leave
+out the cases that set `SEI_PASSWORD_FILE`, `SEI_PASSWORD_CMD` or `DATABASE_URL_FILE`, or whose
+texts name them: the monitor no longer has those forms (R2 of the hub's container design).
 
 `testdata/golden/html_entities.json` is also production data: `src/sei/html.rs` and
 `src/sei/orgs/entity.rs` embed it at compile time, and the image build copies it in.
@@ -151,25 +153,21 @@ The configuration is one document. `config::load_document` calls the SDK's
 `MONITOR_HUB_CONFIG_FD` when the hub hands one over, once per process, and closes it. Without one
 it builds the same document from the environment through the SDK's env bridge. The hub releases
 up to v0.3.0 hand over no document and pass the variables without the prefix, so today the monitor
-always takes the bridge. `SettingsDocument` is the document's shape: 17 `Option<String>` fields
+always takes the bridge. `SettingsDocument` is the document's shape: 14 `Option<String>` fields
 with `deny_unknown_fields`. A document it refuses gives one problem with an empty path, `the
 configuration document does not match settings.json`. A secret field (`sei_password`,
-`sei_password_cmd`, `database_url`) holding neither text nor `null` gives `must be string` on its
-path, checked before serde, whose errors quote the value. The reader then looks each value up by
-the variable's name.
+`database_url`) holding neither text nor `null` gives `must be string` on its path, checked before
+serde, whose errors quote the value. The reader then looks each value up by the variable's name.
 
 Defaults live only in `settings.json`. A value that is empty after Go's trim, such as one made only
 of spaces, takes the declared default. `config::Config::load` collects every problem and reports
 them together, with Go's texts, and never shows a secret value. Each problem carries the path of
-its field: the variable's name in lower case, `<name>_file` for a failed read of a `_FILE`,
-`database_url_file` when the bad address came from that file, `sei_password` or an empty path for
-two password sources (empty when only the file and the command are set), and the SDK's path for
-the bridge's own problems.
+its field: the variable's name in lower case, or the SDK's path for the bridge's own problems.
 
-`PATH`, the `PG*` variables and the proxy variables (`HTTP_PROXY` and its siblings) are not
-fields. They are still read from the process environment.
+The `PG*` variables and the proxy variables (`HTTP_PROXY` and its siblings) are not fields. They
+are still read from the process environment.
 
-- `DATABASE_URL` (required, secret, or `DATABASE_URL_FILE`): the Postgres address, as
+- `DATABASE_URL` (required, secret): the Postgres address, as
   `postgres://user:password@host:port/database?sslmode=disable` (`postgresql://` works too). Put
   the host, port, user, password and database in the URL. The configuration refuses any other
   scheme, the key=value form included, with Go's text `DATABASE_URL: use
@@ -207,19 +205,19 @@ fields. They are still read from the process environment.
 - `SEI_URL` (required): the SEI address without `/sei`. https, or http for localhost only.
 - `SEI_API_URL`: the `mod-wssei` address, when discovery fails.
 - `SEI_USERNAME` and `SEI_ORG` (required). `SEI_ORG` is the agency acronym or numeric id.
-- `SEI_PASSWORD`, `SEI_PASSWORD_FILE` or `SEI_PASSWORD_CMD` (exactly one). The file is read at
-  start-up. The command runs at every login, without a shell, with a 30 s limit and without the
-  monitor's and the hub's secret variables in its environment (`password::is_secret_name`, also
-  behind a `PREFIX__`); start-up checks that its program is on `PATH`.
+- `SEI_PASSWORD` (required, secret).
 - `SEI_UNITS` (unit acronyms or `all`; empty is the user's current unit), `SEI_TIMEZONE`
   (`America/Sao_Paulo`), `SEI_CONCURRENCY` (3, from 1 to 10), `POLL_INTERVAL` (`15m`, at least
   `5m`), `RETURN_WARNING_DAYS` (2, from 0 to 60), `RETENTION_DAYS` (90, from 0 to 3650, at least
   `RETURN_WARNING_DAYS + 2` unless 0), `NOTIFICATION_DETAIL` (`minimal` or `full`), `LOG_LEVEL`
   (`info`).
 
+The secrets come only as values. Under the hub, `SEI__SEI_PASSWORD_FILE` and
+`SEI__DATABASE_URL_FILE` name a file that the hub reads and puts in the document, so the monitor
+never reads a file for a setting. There is no password command.
+
 The hub also passes `PATH`, `TZ`, `TMPDIR` and `MONITOR_HUB_DATA_DIR`. The monitor ignores `TZ` and
-the data directory and keeps all its state in Postgres. Apart from the program of
-`SEI_PASSWORD_CMD`, it runs no external program.
+the data directory and keeps all its state in Postgres. It runs no external program.
 
 ## Module map
 
@@ -235,14 +233,13 @@ src/
 ├── config/                 SETTINGS, SettingsDocument, Source, load_document, operator_source,
 │                           ConfigProblem, ConfigError, SeiConfig, Config (mod.rs); the problem
 │                           collector (reader.rs); SEI_URL and SEI_API_URL as Go's net/url parses
-│                           them (url.rs, url/); the PATH lookup for SEI_PASSWORD_CMD (lookpath.rs)
+│                           them (url.rs, url/)
 ├── gotext.rs               Go's text rules: quoting, EqualFold, Fields, case tables, Atoi, capped
 ├── duration.rs             Go's ParseDuration and Duration.String
 ├── golden.rs               test-only: reads the cases of a golden vector file
 ├── timezone.rs             zones, local dates to UTC with Go's time.Date rule, days_until
 ├── secret.rs               Secret
 ├── version.rs              VERSION, User-Agent
-├── password.rs             the password sources and the password command
 ├── event/                  Kind and Payload (mod.rs), titles and bodies (format.rs), the payload
 │                           the hub receives (view.rs)
 ├── sei/                    the SEI client: HTTP clients with the body limit (http.rs), login, session
@@ -278,10 +275,8 @@ tests/                      one file per area; tests/support/ holds the fake SEI
   loads, the `DATABASE_URL` checks of start-up (`store::check_database_url`, which builds the
   connection options and connects to nothing). It prints `{"problems":[...]}` with one
   `{"path","message"}` per problem and exits 0 or 1. It never opens a connection (neither SEI nor
-  Postgres), takes no lock, builds no runtime, never runs the `SEI_PASSWORD_CMD` program (it only
-  looks it up on `PATH`), reads the `_FILE` files as start-up does and drops their contents, starts
-  no log, and writes nothing on stderr or to disk. No message carries a password, `DATABASE_URL`,
-  a file's contents or an argument of the password command.
+  Postgres), takes no lock, builds no runtime, starts no log, and writes nothing on stderr or to
+  disk. No message carries a password or `DATABASE_URL`.
 - `orgs`, `test-login` and `diagnose` never read the descriptor. Each one builds its document from
   the environment restricted to the variables it reads (`config::operator_source` with
   `ORGS_VARIABLES` or `SEI_VARIABLES`), so a variable it does not read cannot stop it.

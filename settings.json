@@ -39,32 +39,12 @@
     {
       "name": "sei_password",
       "label": "SEI password",
-      "help": "Set this, the password file or the password command, and only one of them. Saving restarts the monitor, and with a valid password that is one login to SEI. A wrong password costs one rejected login and pauses the monitor until you request a check.",
+      "help": "Saving restarts the monitor, and with a valid password that is one login to SEI. A wrong password costs one rejected login and pauses the monitor until you request a check.",
       "type": "string",
       "secret": true,
+      "required": true,
       "group": "SEI account",
       "env": "SEI_PASSWORD"
-    },
-    {
-      "name": "sei_password_file",
-      "label": "SEI password file",
-      "help": "Path of a file that holds the password, read once at start-up.",
-      "type": "string",
-      "group": "SEI account",
-      "editable": false,
-      "reason": "It makes the monitor read a file inside the hub's container, so only the hub's .env sets it.",
-      "env": "SEI_PASSWORD_FILE"
-    },
-    {
-      "name": "sei_password_cmd",
-      "label": "SEI password command",
-      "help": "A command that prints the password, run at every login without a shell and with a 30-second limit.",
-      "type": "string",
-      "secret": true,
-      "group": "SEI account",
-      "editable": false,
-      "reason": "It makes the monitor run a program inside the hub's container, so only the hub's .env sets it.",
-      "env": "SEI_PASSWORD_CMD"
     },
     {
       "name": "sei_timezone",
@@ -135,18 +115,9 @@
       "help": "The monitor's Postgres, postgres://user:password@host/database, reached without TLS. Pointing it at another database leaves behind the record of a rejected login, so the next start tries the password again.",
       "type": "string",
       "secret": true,
+      "required": true,
       "group": "Storage and logging",
       "env": "DATABASE_URL"
-    },
-    {
-      "name": "database_url_file",
-      "label": "Database address file",
-      "help": "Path of a file that holds the database address, read once at start-up.",
-      "type": "string",
-      "group": "Storage and logging",
-      "editable": false,
-      "reason": "It makes the monitor read a file inside the hub's container, so only the hub's .env sets it.",
-      "env": "DATABASE_URL_FILE"
     },
     {
       "name": "log_level",

@@ -15,7 +15,6 @@ use super::wire::{
     self, Envelope, ROUTE_ACTIVITIES, ROUTE_DOCUMENTS, ROUTE_LOGIN, ROUTE_PROCESSES, ROUTE_VERSION,
     login_session, read_envelope,
 };
-use crate::password::PasswordSource;
 use crate::secret::Secret;
 
 pub const PROCESS_PAGE_SIZE: usize = 50;
@@ -26,7 +25,7 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 #[derive(Clone)]
 pub struct Credentials {
     pub username: String,
-    pub password: Arc<dyn PasswordSource>,
+    pub password: Secret,
     pub org_id: i64,
 }
 
@@ -245,7 +244,7 @@ impl Client {
 
     async fn login_locked(&self, state: &mut TokenState) -> Result<SignedIn, SeiError> {
         state.current = None;
-        let envelope = self.send(&self.login_call().await?, None).await?;
+        let envelope = self.send(&self.login_call(), None).await?;
         let (token, session) = login_session(&envelope)?;
         let current = SignedIn { token, session };
         state.current = Some(current.clone());
@@ -253,28 +252,23 @@ impl Client {
         Ok(current)
     }
 
-    async fn login_call(&self) -> Result<Call<'static>, SeiError> {
+    fn login_call(&self) -> Call<'static> {
         let credentials = &self.inner.credentials;
-        let password = credentials
-            .password
-            .password()
-            .await
-            .map_err(SeiError::Password)?;
         let org = credentials.org_id.to_string();
         let form = encode(&[
             ("usuario", credentials.username.as_str()),
-            ("senha", password.reveal()),
+            ("senha", credentials.password.reveal()),
             ("orgao", org.as_str()),
             ("contexto", ""),
         ]);
-        Ok(Call {
+        Call {
             method: Method::POST,
             route: ROUTE_LOGIN,
             path: ROUTE_LOGIN.to_owned(),
             query: String::new(),
             unit: 0,
             form: Some(zeroizing(form.into_bytes())),
-        })
+        }
     }
 
     async fn send(&self, call: &Call<'_>, token: Option<&Secret>) -> Result<Envelope, SeiError> {

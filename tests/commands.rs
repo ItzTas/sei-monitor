@@ -56,11 +56,21 @@ struct Run {
     issued_tokens: Vec<String>,
 }
 
+// R2: the hub reads <PREFIX>__<FIELD>_FILE and there is no password command, so the cases whose
+// texts name the _FILE and _CMD forms are left out.
+fn speaks_of_files_or_commands(case: &Case) -> bool {
+    let named = |text: &str| text.contains("_FILE") || text.contains("_CMD");
+    case.env.keys().any(|name| named(name)) || named(&case.stdout) || named(&case.stderr)
+}
+
 fn cases() -> Vec<Case> {
     let file: Value = serde_json::from_str(COMMANDS).expect("commands.json is JSON");
     let cases = Vec::<Case>::deserialize(&file["cases"]).expect("the cases of commands.json");
     assert!(!cases.is_empty(), "commands.json has no cases");
     cases
+        .into_iter()
+        .filter(|case| !speaks_of_files_or_commands(case))
+        .collect()
 }
 
 fn case_named(name: &str) -> Case {

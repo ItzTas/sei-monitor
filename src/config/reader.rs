@@ -1,12 +1,8 @@
 use std::collections::BTreeMap;
-use std::io;
 use std::sync::LazyLock;
-
-use zeroize::Zeroizing;
 
 use super::{ConfigError, ConfigProblem, FIELDS, Source};
 use crate::gotext::{atoi, go_quote, trim};
-use crate::password::trim_final_newline;
 use crate::secret::Secret;
 
 static DEFAULTS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
@@ -48,11 +44,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    pub(crate) fn source(&self) -> &'a Source {
-        self.source
-    }
-
-    pub(crate) fn lookup(&self, name: &str) -> Option<String> {
+    fn lookup(&self, name: &str) -> Option<String> {
         (self.source.lookup)(name)
     }
 
@@ -78,55 +70,12 @@ impl<'a> Reader<'a> {
         value
     }
 
-    pub(crate) fn has_secret(&self, name: &str) -> bool {
-        self.lookup(name)
-            .map(Zeroizing::new)
-            .is_some_and(|value| !trim(&value).is_empty())
-    }
-
-    pub(crate) fn secret(&mut self, name: &str) -> Secret {
-        let direct = self.direct_secret(name);
-        let path = self.text(&format!("{name}_FILE"));
-        if !direct.is_empty() && !path.is_empty() {
-            self.problem(
-                &name.to_ascii_lowercase(),
-                format!("set either {name} or {name}_FILE, not both"),
-            );
-            return Secret::default();
-        }
-        if path.is_empty() {
-            return direct;
-        }
-        self.secret_file(name, &path)
-    }
-
-    fn direct_secret(&self, name: &str) -> Secret {
+    pub(crate) fn secret(&self, name: &str) -> Secret {
         let value = Secret::new(self.lookup(name).unwrap_or_default());
         if trim(value.reveal()).is_empty() {
             return Secret::default();
         }
         value
-    }
-
-    fn secret_file(&mut self, name: &str, path: &str) -> Secret {
-        let field = format!("{name}_file").to_ascii_lowercase();
-        let content = match (self.source.read_file)(path) {
-            Ok(content) => Zeroizing::new(content),
-            Err(err) => {
-                let text = format!("{name}_FILE: {}", describe_file_error(path, &err));
-                self.problem(&field, text);
-                return Secret::default();
-            }
-        };
-        let Ok(text) = std::str::from_utf8(&content) else {
-            self.problem(&field, format!("{name}_FILE: {path} is not valid UTF-8"));
-            return Secret::default();
-        };
-        let value = trim_final_newline(text);
-        if value.is_empty() {
-            self.problem(&field, format!("{name}_FILE: {path} is empty"));
-        }
-        Secret::new(value.to_owned())
     }
 
     /// With a problem it gives the declared default, which `retention_days` still reads.
@@ -146,13 +95,5 @@ impl<'a> Reader<'a> {
             .get(name)
             .and_then(|default| atoi(default))
             .unwrap_or_default()
-    }
-}
-
-fn describe_file_error(path: &str, err: &io::Error) -> String {
-    match err.kind() {
-        io::ErrorKind::NotFound => format!("{path} does not exist"),
-        io::ErrorKind::PermissionDenied => format!("no permission to read {path}"),
-        _ => format!("could not read {path}: {err}"),
     }
 }

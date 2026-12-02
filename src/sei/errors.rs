@@ -5,7 +5,6 @@ use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use super::wire::ROUTE_LOGIN;
 use crate::gotext::{go_quote, to_lower, trim};
-use crate::password::PasswordCommandError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -19,7 +18,6 @@ pub enum ErrorKind {
     OrgNotFound,
     Refused,
     UnknownUnit,
-    PasswordCommand,
 }
 
 #[derive(Clone, Debug)]
@@ -57,8 +55,6 @@ pub enum SeiError {
         detail: String,
         timed_out: bool,
     },
-    #[error("sei: /autenticar: {0}")]
-    Password(#[source] PasswordCommandError),
     #[error("sei: /autenticar: SEI did not return a session token")]
     NoToken,
     #[error("sei: the process list went past 400 pages")]
@@ -88,7 +84,6 @@ impl SeiError {
     pub fn kind(&self) -> Option<ErrorKind> {
         match self {
             SeiError::Api(error) => Some(error.kind),
-            SeiError::Password(_) => Some(ErrorKind::PasswordCommand),
             SeiError::ModuleNotFound { .. } => Some(ErrorKind::ModuleNotFound),
             SeiError::OrgNotFound(_) => Some(ErrorKind::OrgNotFound),
             SeiError::UnknownUnit { .. } => Some(ErrorKind::UnknownUnit),
@@ -144,13 +139,10 @@ pub(crate) fn fold(text: &str) -> String {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::error::Error;
-
     use serde::Deserialize;
 
     use super::*;
     use crate::golden;
-    use crate::password::CommandFailure;
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -218,15 +210,6 @@ pub(super) mod tests {
         );
     }
 
-    fn password_error() -> PasswordCommandError {
-        PasswordCommandError {
-            program: "pass".to_owned(),
-            exit_code: 1,
-            stderr_bytes: 0,
-            failure: CommandFailure::Exit,
-        }
-    }
-
     #[test]
     fn errors_read_like_go() {
         let api = |message: &str| ApiError {
@@ -259,10 +242,6 @@ pub(super) mod tests {
                     timed_out: false,
                 },
                 "sei: read the /versao answer: expected an object",
-            ),
-            (
-                SeiError::Password(password_error()),
-                "sei: /autenticar: SEI_PASSWORD_CMD: pass exited with code 1",
             ),
             (
                 SeiError::NoToken,
@@ -320,10 +299,6 @@ pub(super) mod tests {
         let cases = [
             (SeiError::Api(api), Some(ErrorKind::InvalidCredentials)),
             (
-                SeiError::Password(password_error()),
-                Some(ErrorKind::PasswordCommand),
-            ),
-            (
                 SeiError::ModuleNotFound {
                     first: "a".to_owned(),
                     second: "b".to_owned(),
@@ -365,21 +340,5 @@ pub(super) mod tests {
         for (error, kind) in cases {
             assert_eq!(error.kind(), kind, "{error}");
         }
-    }
-
-    #[test]
-    fn causes_are_kept_as_sources() {
-        let password = SeiError::Password(password_error());
-        assert_eq!(
-            password.source().map(ToString::to_string),
-            Some("SEI_PASSWORD_CMD: pass exited with code 1".to_owned())
-        );
-        let api = SeiError::Api(ApiError {
-            route: "/versao".to_owned(),
-            status: 500,
-            message: String::new(),
-            kind: ErrorKind::Server,
-        });
-        assert!(api.source().is_none());
     }
 }

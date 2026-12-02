@@ -1,14 +1,12 @@
 mod support;
 
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use monitor_hub_sdk::Signals;
 use sei_monitor::event::Kind;
 use sei_monitor::monitor::{Clock, Monitor, MonitorError, State, TriggerError};
-use sei_monitor::password::{PasswordCommandError, PasswordSource};
 use sei_monitor::secret::Secret;
 use sei_monitor::store::{AccountKey, CycleRun, Store, Trigger};
 use tokio::sync::watch;
@@ -814,25 +812,9 @@ struct CancelledClear {
     retry: PendingSleep,
 }
 
-struct PasswordOnRelease(watch::Receiver<bool>);
-
-impl PasswordSource for PasswordOnRelease {
-    fn password(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Result<Secret, PasswordCommandError>> + Send + '_>> {
-        let mut released = self.0.clone();
-        Box::pin(async move {
-            let _ = released.wait_for(|released| *released).await;
-            Ok(Secret::new(PASSWORD.to_owned()))
-        })
-    }
-}
-
 fn harness_whose_login_waits(store: &Store) -> (Harness, watch::Sender<bool>) {
-    let (release, released) = watch::channel(false);
-    let h = Harness::new(store, |config| {
-        config.target.password = Arc::new(PasswordOnRelease(released));
-    });
+    let h = Harness::new(store, |_| {});
+    let release = h.fake.hold(ROUTE_LOGIN);
     (h, release)
 }
 

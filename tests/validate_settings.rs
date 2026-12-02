@@ -4,9 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use monitor_hub_sdk::config::from_lookup;
@@ -24,23 +22,15 @@ const VALID: &str = "{\"problems\":[]}\n";
 const PASSWORD_MARKER: &str = "pw-marker-5e1c";
 const DB_PASSWORD_MARKER: &str = "db-pass-marker-77a";
 const DB_HOST_MARKER: &str = "db-host-marker-3c9";
-const FILE_MARKER: &str = "file-marker-0b4";
-const DB_FILE_MARKER: &str = "db-file-marker-6d2";
 const URL_MARKER: &str = "url-marker-2a8";
-const ARGUMENT_MARKER: &str = "cmd-arg-marker-91c";
 const MISTYPED_PASSWORD: i64 = 8675309;
-const MARKERS: [&str; 8] = [
+const MARKERS: [&str; 5] = [
     PASSWORD_MARKER,
     DB_PASSWORD_MARKER,
     DB_HOST_MARKER,
-    FILE_MARKER,
-    DB_FILE_MARKER,
     URL_MARKER,
-    ARGUMENT_MARKER,
     "8675309",
 ];
-
-static PROGRAM_DIRS: AtomicUsize = AtomicUsize::new(0);
 
 type Env = Vec<(&'static str, String)>;
 
@@ -88,48 +78,6 @@ impl Base {
     }
 }
 
-/// A password program that leaves `ran` next to itself when it runs.
-struct MarkerProgram(PathBuf);
-
-impl MarkerProgram {
-    fn create() -> MarkerProgram {
-        let number = PROGRAM_DIRS.fetch_add(1, Ordering::SeqCst);
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("validate-{}-{number}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create the program's directory");
-        let program = MarkerProgram(dir);
-        fs::write(
-            program.path(),
-            format!(
-                "#!/bin/sh\necho ran > '{}'\necho password\n",
-                program.ran().display()
-            ),
-        )
-        .expect("write the program");
-        fs::set_permissions(program.path(), fs::Permissions::from_mode(0o755))
-            .expect("make the program executable");
-        program
-    }
-
-    fn dir(&self) -> &str {
-        self.0.to_str().expect("a UTF-8 directory")
-    }
-
-    fn path(&self) -> PathBuf {
-        self.0.join("leave-marker")
-    }
-
-    fn ran(&self) -> PathBuf {
-        self.0.join("ran")
-    }
-}
-
-impl Drop for MarkerProgram {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 fn with(env: &Env, name: &'static str, value: &str) -> Env {
     let mut env = without(env, name);
     env.push((name, value.to_owned()));
@@ -158,13 +106,6 @@ fn document_of(env: &Env) -> Value {
     })
     .expect("a document from the variables");
     Value::Object(document)
-}
-
-fn path_only(env: &Env) -> Env {
-    env.iter()
-        .filter(|(name, _)| *name == "PATH")
-        .cloned()
-        .collect()
 }
 
 fn answer(problems: &[(&str, &str)]) -> String {
@@ -235,12 +176,6 @@ fn is_empty(dir: &Path) -> bool {
         .is_none()
 }
 
-fn secret_file(dir: &ShortTempDir, name: &str, content: &str) -> String {
-    let path = dir.path().join(name);
-    fs::write(&path, content).expect("write the file");
-    path.to_str().expect("a UTF-8 path").to_owned()
-}
-
 #[test]
 fn validate_settings_touches_neither_sei_nor_the_database() {
     let base = Base::start();
@@ -282,7 +217,7 @@ fn an_empty_environment_lists_the_required_settings() {
     assert_eq!(exited.status.code(), Some(1));
     assert_eq!(
         exited.stdout,
-        "{\"problems\":[{\"path\":\"sei_url\",\"message\":\"SEI_URL is required (the SEI address, e.g. https://sei.rr.gov.br)\"},{\"path\":\"sei_username\",\"message\":\"SEI_USERNAME is required\"},{\"path\":\"sei_password\",\"message\":\"SEI_PASSWORD is required (or SEI_PASSWORD_FILE, or SEI_PASSWORD_CMD)\"},{\"path\":\"sei_org\",\"message\":\"SEI_ORG is required (acronym or numeric id; the orgs subcommand lists them)\"},{\"path\":\"database_url\",\"message\":\"DATABASE_URL: set the Postgres address, postgres://user:password@host/database\"}]}\n"
+        "{\"problems\":[{\"path\":\"sei_url\",\"message\":\"SEI_URL is required (the SEI address, e.g. https://sei.rr.gov.br)\"},{\"path\":\"sei_username\",\"message\":\"SEI_USERNAME is required\"},{\"path\":\"sei_password\",\"message\":\"SEI_PASSWORD is required\"},{\"path\":\"sei_org\",\"message\":\"SEI_ORG is required (acronym or numeric id; the orgs subcommand lists them)\"},{\"path\":\"database_url\",\"message\":\"DATABASE_URL: set the Postgres address, postgres://user:password@host/database\"}]}\n"
     );
 }
 
@@ -321,115 +256,25 @@ fn invalid_env(base: &Base) -> Env {
 }
 
 #[test]
-fn cross_field_problems_name_the_field_to_change() {
+fn a_problem_across_fields_names_the_field_to_change() {
     let base = Base::start();
-    let program = MarkerProgram::create();
-    let files = ShortTempDir::new();
-    let password_file = secret_file(&files, "password", &format!("{FILE_MARKER}\n"));
-    let command = program.path().to_str().expect("a UTF-8 path").to_owned();
-    let only_one = "set only one of SEI_PASSWORD, SEI_PASSWORD_FILE and SEI_PASSWORD_CMD";
-    let file_and_command = with(
-        &without(&base.env(), "SEI_PASSWORD"),
-        "SEI_PASSWORD_FILE",
-        &password_file,
+    let env = with(&base.env(), "RETURN_WARNING_DAYS", "30");
+
+    let exited = validate(&base, &with(&env, "RETENTION_DAYS", "31"));
+
+    assert_eq!(exited.status.code(), Some(1));
+    assert_eq!(
+        exited.stdout,
+        answer(&[(
+            "retention_days",
+            "RETENTION_DAYS: keep events for at least 32 days, RETURN_WARNING_DAYS plus 2, or use 0 to keep them forever (got 31)",
+        )])
     );
-    let retention = with(&base.env(), "RETURN_WARNING_DAYS", "30");
-    let cases = [
-        (
-            with(&base.env(), "SEI_PASSWORD_CMD", &command),
-            answer(&[("sei_password", only_one)]),
-        ),
-        (
-            with(&file_and_command, "SEI_PASSWORD_CMD", &command),
-            answer(&[("", only_one)]),
-        ),
-        (
-            with(&retention, "RETENTION_DAYS", "31"),
-            answer(&[(
-                "retention_days",
-                "RETENTION_DAYS: keep events for at least 32 days, RETURN_WARNING_DAYS plus 2, or use 0 to keep them forever (got 31)",
-            )]),
-        ),
-    ];
-
-    for (index, (env, expected)) in cases.iter().enumerate() {
-        let exited = validate(&base, env);
-
-        assert_eq!(exited.status.code(), Some(1), "case {index}");
-        assert_eq!(&exited.stdout, expected, "case {index}");
-    }
-}
-
-#[test]
-fn validate_settings_never_runs_the_password_command() {
-    let base = Base::start();
-    let program = MarkerProgram::create();
-    let absolute = format!("{} {ARGUMENT_MARKER}", program.path().display());
-    let base_env = without(&base.env(), "SEI_PASSWORD");
-    let on_path = with(&base_env, "PATH", program.dir());
-    let cases = [
-        (
-            with(&base_env, "SEI_PASSWORD_CMD", &absolute),
-            0,
-            VALID.to_owned(),
-        ),
-        (
-            with(
-                &on_path,
-                "SEI_PASSWORD_CMD",
-                &format!("leave-marker {ARGUMENT_MARKER}"),
-            ),
-            0,
-            VALID.to_owned(),
-        ),
-        (
-            with(
-                &with(&base_env, "SEI_PASSWORD_CMD", &absolute),
-                "SEI_PASSWORD",
-                PASSWORD_MARKER,
-            ),
-            1,
-            answer(&[(
-                "sei_password",
-                "set only one of SEI_PASSWORD, SEI_PASSWORD_FILE and SEI_PASSWORD_CMD",
-            )]),
-        ),
-        (
-            with(
-                &on_path,
-                "SEI_PASSWORD_CMD",
-                &format!("no-such-program-sei-monitor {ARGUMENT_MARKER}"),
-            ),
-            1,
-            answer(&[(
-                "sei_password_cmd",
-                "SEI_PASSWORD_CMD: program not found: no-such-program-sei-monitor",
-            )]),
-        ),
-    ];
-
-    for (index, (env, code, expected)) in cases.iter().enumerate() {
-        let from_env = validate(&base, env);
-        let from_document = validate_document(&base, &document_of(env), &path_only(env));
-
-        for (source, exited) in [("environment", from_env), ("document", from_document)] {
-            assert_eq!(exited.status.code(), Some(*code), "case {index}, {source}");
-            assert_eq!(&exited.stdout, expected, "case {index}, {source}");
-        }
-    }
-    assert!(!program.ran().exists(), "the password program ran");
 }
 
 #[test]
 fn validate_settings_never_prints_a_secret() {
     let base = Base::start();
-    let files = ShortTempDir::new();
-    let password_file = secret_file(&files, "password", &format!("{FILE_MARKER}\n"));
-    let database_file = secret_file(
-        &files,
-        "database",
-        &format!("mysql://u:{DB_FILE_MARKER}@h/db"),
-    );
     let mysql = format!("mysql://monitor:{DB_PASSWORD_MARKER}@{DB_HOST_MARKER}.invalid/monitor");
     let cases = [
         (
@@ -444,32 +289,10 @@ fn validate_settings_never_prints_a_secret() {
             None,
         ),
         (
-            with(
-                &with(&base.env(), "DATABASE_URL", &mysql),
-                "SEI_PASSWORD_FILE",
-                &password_file,
-            ),
-            1,
-            None,
-        ),
-        (
-            with(
-                &without(&base.env(), "SEI_PASSWORD"),
-                "SEI_PASSWORD_FILE",
-                &password_file,
-            ),
-            0,
-            None,
-        ),
-        (
-            with(
-                &without(&base.env(), "DATABASE_URL"),
-                "DATABASE_URL_FILE",
-                &database_file,
-            ),
+            with(&base.env(), "DATABASE_URL", &mysql),
             1,
             Some(answer(&[(
-                "database_url_file",
+                "database_url",
                 "DATABASE_URL: use postgres://user:password@host/database",
             )])),
         ),
@@ -539,46 +362,32 @@ fn the_document_wins_over_the_environment() {
 #[test]
 fn database_addresses_the_start_refuses_are_refused() {
     let base = Base::start();
-    let files = ShortTempDir::new();
-    let channel_binding = secret_file(
-        &files,
-        "database",
-        &format!(
-            "postgres://monitor:{DB_FILE_MARKER}@127.0.0.1:{}/monitor?channel_binding=require\n",
-            base.port()
+    let cases = [
+        (
+            format!("postgres://monitor@127.0.0.1:{}/monitor", base.port()),
+            "DATABASE_URL has no password: add the role's password to the URL",
         ),
-    );
-    let no_password = with(
-        &base.env(),
-        "DATABASE_URL",
-        &format!("postgres://monitor@127.0.0.1:{}/monitor", base.port()),
-    );
-    let no_password_answer = answer(&[(
-        "database_url",
-        "DATABASE_URL has no password: add the role's password to the URL",
-    )]);
-
-    let from_env = validate(&base, &no_password);
-    let from_document = validate_document(&base, &document_of(&no_password), &Env::new());
-    let from_file = validate(
-        &base,
-        &with(
-            &without(&base.env(), "DATABASE_URL"),
-            "DATABASE_URL_FILE",
-            &channel_binding,
-        ),
-    );
-
-    for (source, exited) in [("environment", from_env), ("document", from_document)] {
-        assert_eq!(exited.status.code(), Some(1), "{source}");
-        assert_eq!(exited.stdout, no_password_answer, "{source}");
-    }
-    assert_eq!(from_file.status.code(), Some(1));
-    assert_eq!(
-        from_file.stdout,
-        answer(&[(
-            "database_url_file",
+        (
+            format!(
+                "postgres://monitor:{DB_PASSWORD_MARKER}@127.0.0.1:{}/monitor?channel_binding=require",
+                base.port()
+            ),
             "DATABASE_URL's channel_binding needs TLS, and the monitor connects without TLS",
-        )])
-    );
+        ),
+    ];
+
+    for (url, message) in cases {
+        let env = with(&base.env(), "DATABASE_URL", &url);
+        let from_env = validate(&base, &env);
+        let from_document = validate_document(&base, &document_of(&env), &Env::new());
+
+        for (source, exited) in [("environment", from_env), ("document", from_document)] {
+            assert_eq!(exited.status.code(), Some(1), "{message}, {source}");
+            assert_eq!(
+                exited.stdout,
+                answer(&[("database_url", message)]),
+                "{message}, {source}"
+            );
+        }
+    }
 }

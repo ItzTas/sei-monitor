@@ -7,7 +7,6 @@ use tokio_postgres::NoTls;
 
 use sei_monitor::event::{Event, Kind};
 use sei_monitor::monitor::{CycleResult, Jitter, Monitor, MonitorConfig};
-use sei_monitor::password::StaticPassword;
 use sei_monitor::secret::Secret;
 use sei_monitor::sei::{Options, Target};
 use sei_monitor::store::{Store, Trigger};
@@ -53,7 +52,7 @@ pub fn config(fake: &FakeSei, password: &str) -> MonitorConfig {
             api_url: String::new(),
             org: ORG_ACRONYM.to_owned(),
             username: USERNAME.to_owned(),
-            password: Arc::new(StaticPassword(Secret::new(password.to_owned()))),
+            password: Secret::new(password.to_owned()),
         },
         options: options(fake),
         units: Vec::new(),

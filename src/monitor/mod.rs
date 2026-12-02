@@ -537,7 +537,7 @@ pub(crate) fn offline_monitor() -> Arc<Monitor> {
             api_url: String::new(),
             org: "SEDEMO".to_owned(),
             username: "fulano.tal".to_owned(),
-            password: Arc::new(crate::password::StaticPassword(secret("unused"))),
+            password: secret("unused"),
         },
         options: Options {
             user_agent: "sei-monitor/test".to_owned(),

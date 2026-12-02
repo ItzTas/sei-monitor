@@ -1,14 +1,10 @@
-mod lookpath;
 mod reader;
 #[cfg(test)]
 pub(crate) mod tests;
 mod url;
 
 use std::ffi::OsString;
-use std::fs;
-use std::future::{Future, ready};
-use std::pin::Pin;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono_tz::Tz;
@@ -18,28 +14,22 @@ use serde_json::Value;
 
 use crate::duration::{format_go_duration, parse_go_duration};
 use crate::gotext::{equal_fold, go_quote, to_lower, to_upper, trim};
-use crate::password::{PasswordCommand, PasswordCommandError, PasswordSource};
 use crate::secret::Secret;
 use crate::timezone::load_zone;
-use lookpath::look_path;
 use reader::Reader;
 pub(crate) use url::path_escape;
 use url::{normalize_api_url, normalize_sei_url};
 
 pub const MIN_POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
-const ONLY_ONE_PASSWORD: &str =
-    "set only one of SEI_PASSWORD, SEI_PASSWORD_FILE and SEI_PASSWORD_CMD";
 pub const SETTINGS: &str = include_str!("../../settings.json");
 /// What `load_sei_url` reads.
 pub const ORGS_VARIABLES: &[&str] = &["SEI_URL"];
-/// What `SeiConfig::load` reads, besides `PATH`.
+/// What `SeiConfig::load` reads.
 pub const SEI_VARIABLES: &[&str] = &[
     "SEI_URL",
     "SEI_API_URL",
     "SEI_USERNAME",
     "SEI_PASSWORD",
-    "SEI_PASSWORD_FILE",
-    "SEI_PASSWORD_CMD",
     "SEI_ORG",
     "SEI_TIMEZONE",
     "SEI_CONCURRENCY",
@@ -53,24 +43,13 @@ static FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
 });
 
 type Lookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
-type ReadFile = Box<dyn Fn(&str) -> std::io::Result<Vec<u8>> + Send + Sync>;
 
 pub struct Source {
     pub lookup: Lookup,
-    pub read_file: ReadFile,
 }
 
 impl Source {
     pub fn document(document: Document) -> Result<Source, ConfigError> {
-        let path = std::env::var_os("PATH").map(|path| path.to_string_lossy().into_owned());
-        Source::with(document, path, Box::new(|path| fs::read(path)))
-    }
-
-    pub(crate) fn with(
-        document: Document,
-        path: Option<String>,
-        read_file: ReadFile,
-    ) -> Result<Source, ConfigError> {
         let mistyped = mistyped_secrets(&document);
         if !mistyped.is_empty() {
             return Err(ConfigError { problems: mistyped });
@@ -85,13 +64,7 @@ impl Source {
             });
         };
         Ok(Source {
-            lookup: Box::new(move |name| {
-                if name == "PATH" {
-                    return path.clone();
-                }
-                fields.variable(name)
-            }),
-            read_file,
+            lookup: Box::new(move |name| fields.variable(name)),
         })
     }
 }
@@ -121,8 +94,6 @@ pub struct SettingsDocument {
     sei_username: Option<String>,
     sei_org: Option<String>,
     sei_password: Option<String>,
-    sei_password_file: Option<String>,
-    sei_password_cmd: Option<String>,
     sei_timezone: Option<String>,
     sei_units: Option<String>,
     poll_interval: Option<String>,
@@ -131,7 +102,6 @@ pub struct SettingsDocument {
     return_warning_days: Option<String>,
     notification_detail: Option<String>,
     database_url: Option<String>,
-    database_url_file: Option<String>,
     log_level: Option<String>,
 }
 
@@ -143,8 +113,6 @@ impl SettingsDocument {
             ("SEI_USERNAME", &self.sei_username),
             ("SEI_ORG", &self.sei_org),
             ("SEI_PASSWORD", &self.sei_password),
-            ("SEI_PASSWORD_FILE", &self.sei_password_file),
-            ("SEI_PASSWORD_CMD", &self.sei_password_cmd),
             ("SEI_TIMEZONE", &self.sei_timezone),
             ("SEI_UNITS", &self.sei_units),
             ("POLL_INTERVAL", &self.poll_interval),
@@ -153,7 +121,6 @@ impl SettingsDocument {
             ("RETURN_WARNING_DAYS", &self.return_warning_days),
             ("NOTIFICATION_DETAIL", &self.notification_detail),
             ("DATABASE_URL", &self.database_url),
-            ("DATABASE_URL_FILE", &self.database_url_file),
             ("LOG_LEVEL", &self.log_level),
         ];
         variables
@@ -229,27 +196,11 @@ impl ConfigError {
     }
 }
 
-pub enum PasswordSetting {
-    Static(Secret),
-    Command(PasswordCommand),
-}
-
-impl PasswordSource for PasswordSetting {
-    fn password(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = Result<Secret, PasswordCommandError>> + Send + '_>> {
-        match self {
-            PasswordSetting::Static(secret) => Box::pin(ready(Ok(secret.clone()))),
-            PasswordSetting::Command(command) => command.password(),
-        }
-    }
-}
-
 pub struct SeiConfig {
     pub url: String,
     pub api_url: String,
     pub username: String,
-    pub password: Arc<PasswordSetting>,
+    pub password: Secret,
     pub org: String,
     pub units: Vec<String>,
     pub all_units: bool,
@@ -315,7 +266,7 @@ fn read_sei(reader: &mut Reader) -> SeiConfig {
     let url = sei_url(reader);
     let api_url = api_url(reader);
     let username = reader.required("SEI_USERNAME", "");
-    let password = Arc::new(sei_password(reader));
+    let password = sei_password(reader);
     let org = reader.required(
         "SEI_ORG",
         " (acronym or numeric id; the orgs subcommand lists them)",
@@ -358,46 +309,12 @@ fn api_url(reader: &mut Reader) -> String {
     })
 }
 
-fn sei_password(reader: &mut Reader) -> PasswordSetting {
-    let command_set = !reader.text("SEI_PASSWORD_CMD").is_empty();
-    let password_set = reader.has_secret("SEI_PASSWORD");
-    let options = [
-        password_set,
-        !reader.text("SEI_PASSWORD_FILE").is_empty(),
-        command_set,
-    ];
-    // Only SEI_PASSWORD can be cleared on the page; the file and the command live in the .env.
-    let (path, problem) = match options.iter().filter(|set| **set).count() {
-        0 => (
-            "sei_password",
-            "SEI_PASSWORD is required (or SEI_PASSWORD_FILE, or SEI_PASSWORD_CMD)",
-        ),
-        1 => return chosen_password(reader, command_set),
-        _ if password_set => ("sei_password", ONLY_ONE_PASSWORD),
-        _ => ("", ONLY_ONE_PASSWORD),
-    };
-    reader.problem(path, problem.to_owned());
-    PasswordSetting::Static(Secret::default())
-}
-
-fn chosen_password(reader: &mut Reader, command_set: bool) -> PasswordSetting {
-    if !command_set {
-        return PasswordSetting::Static(reader.secret("SEI_PASSWORD"));
+fn sei_password(reader: &mut Reader) -> Secret {
+    let password = reader.secret("SEI_PASSWORD");
+    if password.is_empty() {
+        reader.problem("sei_password", "SEI_PASSWORD is required".to_owned());
     }
-    let command = match PasswordCommand::new(&reader.text("SEI_PASSWORD_CMD")) {
-        Ok(command) => command,
-        Err(problem) => {
-            reader.problem("sei_password_cmd", problem);
-            return PasswordSetting::Static(Secret::default());
-        }
-    };
-    if !look_path(command.program(), reader.lookup("PATH").as_deref()) {
-        reader.problem(
-            "sei_password_cmd",
-            format!("SEI_PASSWORD_CMD: program not found: {}", command.program()),
-        );
-    }
-    PasswordSetting::Command(command)
+    password
 }
 
 fn zone(reader: &mut Reader) -> Tz {
@@ -428,23 +345,11 @@ fn units(value: &str) -> (Vec<String>, bool) {
     (units, false)
 }
 
-/// The path of a problem with the database address: the file's when the address came from it.
-pub(crate) fn database_url_path(source: &Source) -> &'static str {
-    let reader = Reader::new(source);
-    let from_file =
-        !reader.has_secret("DATABASE_URL") && !reader.text("DATABASE_URL_FILE").is_empty();
-    if from_file {
-        return "database_url_file";
-    }
-    "database_url"
-}
-
 fn database_url(reader: &mut Reader) -> Secret {
-    let path = database_url_path(reader.source());
     let value = reader.secret("DATABASE_URL");
     if value.is_empty() {
         reader.problem(
-            path,
+            "database_url",
             "DATABASE_URL: set the Postgres address, postgres://user:password@host/database"
                 .to_owned(),
         );
@@ -458,7 +363,7 @@ fn database_url(reader: &mut Reader) -> Secret {
     });
     if !valid {
         reader.problem(
-            path,
+            "database_url",
             "DATABASE_URL: use postgres://user:password@host/database".to_owned(),
         );
     }

@@ -233,21 +233,25 @@ correct password, each monitor restart costs one login.
 
 To resume:
 
-1. Fix the password: in SEI, or in the hub's `.env` or the secret file.
+1. Fix the password: in SEI, or in the hub's `.env` or the secret file. When the password is not in
+   a file, you can also save it on the hub's settings page or through its configuration API. That
+   save restarts only `sei`, which starts held with the new password, so skip step 2.
 2. Restart the hub so the monitor starts held with the new configuration. After editing `.env`, run
    `docker compose up -d` in the hub's folder (a plain `restart` keeps the old environment);
    otherwise `docker compose restart monitor-hub`. You can skip this step when the monitor already
    shows the held message and its configuration did not change, because you fixed the password in
    SEI.
-3. Request a check, with the hub's `API_TOKEN` in a shell variable (the hub's deploy guide shows
-   how to set it without writing it into the history) and the hub's port:
+3. Request a check: choose "Check now" on `http://hub.lan/settings/sei`, or use a personal `mht_`
+   token that carries `monitor:sei:check` (the hub's deploy guide shows how to create one). Paste
+   the token into `read -rs TOKEN`, which keeps it out of the history, then run:
 
    ```sh
-   curl -s -X POST -H "Authorization: Bearer $API_TOKEN" http://127.0.0.1:8090/api/monitors/sei/check
+   curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/api/monitors/sei/check
    ```
 
-   Expect `{"accepted":true,...}`. `sei-monitor has not reached SEI yet` means the monitor is still
-   connecting after the restart: ask again in a minute.
+   Expect `{"accepted":true,"message":""}`. A 403 means the token lacks `monitor:sei:check`.
+   `sei-monitor has not reached SEI yet` means the monitor is still connecting after the restart:
+   ask again in a minute.
 4. Read `GET /api/monitors` after half a minute. `sei` should be `idle` with a fresh
    `last_success_at`. If SEI rejected the password again, it is `paused` with the first message,
    and you start over from step 1.

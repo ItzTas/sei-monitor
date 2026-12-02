@@ -592,7 +592,11 @@ fn every_problem_names_its_path() {
         ]
     );
 
-    let cases: [(Changes, Vec<ConfigProblem>); 13] = [
+    let cases: [(Changes, Vec<ConfigProblem>); 14] = [
+        (
+            &[("SEI_PASSWORD", "  \n")],
+            vec![problem("sei_password", "SEI_PASSWORD is required")],
+        ),
         (
             &[("SEI_URL", "ftp://x")],
             vec![problem(

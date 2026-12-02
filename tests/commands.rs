@@ -349,6 +349,25 @@ fn help_lists_every_command() {
 }
 
 #[test]
+fn an_operator_command_lists_the_missing_settings_and_exits_1() {
+    let exited = run_to_exit(&["diagnose"], &[], EXIT_LIMIT);
+
+    assert_eq!(exited.status.code(), Some(1), "{}", exited.stderr);
+    assert_eq!(exited.stdout, "");
+    let expected = [
+        "error: invalid configuration:",
+        "  - SEI_URL is required (the SEI address, e.g. https://sei.rr.gov.br)",
+        "  - SEI_USERNAME is required",
+        "  - SEI_PASSWORD is required",
+        "  - SEI_ORG is required (acronym or numeric id; the orgs subcommand lists them)",
+    ];
+    assert_eq!(
+        exited.stderr,
+        expected.map(|line| format!("{line}\n")).concat()
+    );
+}
+
+#[test]
 fn unknown_flag_is_a_usage_error() {
     let exited = run_to_exit(&["--nope"], &[], EXIT_LIMIT);
 

@@ -11,10 +11,11 @@ Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.7.0`)
 and speaks the hub's monitor protocol 1.
 
 The hub's executor runs the image in a container of its own, as user 65532 with a read-only root
-filesystem. The image holds `/monitor/monitor.json`, `/monitor/settings.json` and the program
-`/monitor/sei-monitor`, which is the `ENTRYPOINT`, with `CMD ["monitor"]`. The executor runs
-`validate-settings` by putting it in place of `CMD`. Release `1.0.0` was a standalone Go service
-with its own notifications, feed, API and web page. Its code is gone from the tree.
+filesystem. The image holds `/monitor/monitor.json`, `/monitor/settings.json`, the program
+`/monitor/sei-monitor`, which is the `ENTRYPOINT`, with `CMD ["monitor"]`, and an empty `/data`
+owned by 65532, which Docker copies to the data volume the first time it is mounted. The executor
+runs `validate-settings` by putting it in place of `CMD`. Release `1.0.0` was a standalone Go
+service with its own notifications, feed, API and web page. Its code is gone from the tree.
 
 ## Code
 

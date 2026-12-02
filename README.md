@@ -36,7 +36,9 @@ The image `ghcr.io/itztas/sei-monitor` is built for amd64 and arm64. The hub's e
 a container of its own, as user 65532 with a read-only root filesystem, on the networks listed in
 the executor's `EXECUTOR_NETWORKS`. Those networks must reach SEI and the monitor's Postgres. The
 image holds `/monitor/monitor.json`, `/monitor/settings.json` and the static program
-`/monitor/sei-monitor`, which is the image's `ENTRYPOINT`, with `CMD ["monitor"]`. The manifest:
+`/monitor/sei-monitor`, which is the image's `ENTRYPOINT`, with `CMD ["monitor"]`, and an empty
+`/data` owned by user 65532, as the hub asks of every monitor image. The monitor keeps nothing
+there. The manifest:
 
 ```json
 {"protocol_version":1,"name":"sei","data_version":2}

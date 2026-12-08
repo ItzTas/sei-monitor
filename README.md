@@ -51,11 +51,10 @@ what a newer migration wrote.
 The monitor needs nothing else in the image. It carries its own TLS roots and time zone table.
 
 Install it from the hub's settings page or with `POST /api/monitors` and the image (the hub's deploy
-guide shows both). Set the monitor's settings in the hub's `.env` with the `SEI__` prefix:
-`SEI__SEI_URL`, `SEI__DATABASE_URL` and so on. At every start the hub builds one configuration
-document from the fields `settings.json` declares, writes it to a file and passes the file's path
-in `MONITOR_HUB_CONFIG_FILE`. The monitor reads it once, at start-up, and deletes it. A misspelled
-name is not an error: no field takes it, and the monitor ignores it.
+guide shows both). Set the monitor's settings on its page in the hub, or through the hub's API. At every start the
+hub builds one configuration document from the fields `settings.json` declares, writes it to a
+file and passes the file's path in `MONITOR_HUB_CONFIG_FILE`. The monitor reads it once, at
+start-up, and deletes it.
 
 Run the image by hand and it prints that the hub did not launch it, then exits with code 1.
 
@@ -106,7 +105,7 @@ the call again.
 | `NOTIFICATION_DETAIL` | `minimal` | `minimal` or `full`, see [Detail level](#detail-level). |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 
-Set these in the hub's `.env` with the `SEI__` prefix. `settings.json` declares each variable as a
+Set these on the monitor's page in the hub. `settings.json` declares each variable as a
 field named after it in lower case: `sei_url` for `SEI_URL`, and so on. The hub's settings page,
 `/settings/sei`, changes every field. Saving on the page restarts the monitor, and with the right
 password each restart is one login. A value made only of spaces takes
@@ -146,10 +145,8 @@ database. A change starts a new account, and its first check is a silent baselin
 ### Secrets
 
 `SEI_PASSWORD` and `DATABASE_URL` are the monitor's secrets, and it takes each one only as a value
-in its configuration. In the hub's `.env`, set either the value (`SEI__SEI_PASSWORD`) or the path of
-a file that holds it (`SEI__SEI_PASSWORD_FILE`, `SEI__DATABASE_URL_FILE`), such as a Docker secret
-mounted into the hub's container. The hub reads the file and hands the value to the monitor, which
-never reads a file for its settings. There is no password command.
+in its configuration, which the hub hands over at every start. The monitor never reads a file for
+its settings. There is no password command.
 
 A password with `$` or quotes in the hub's `.env` can reach the monitor changed by the way that file
 is read. That costs one rejected login and a pause, so put such a password in a file, and look at
@@ -314,7 +311,7 @@ the remaining calls.
 Run them from the monitor's image, since the hub's image does not hold the program. Take `<image>`
 from the `image` field of `GET /api/monitors`, and add `--network <network>` when SEI is reachable
 only from one of the executor's networks. The argument after the image replaces `monitor`, and the
-variables carry the values without the `SEI__` prefix. `docker run` copies a variable from your
+variables carry the values as the monitor's page shows them. `docker run` copies a variable from your
 shell when you name it without a value, so the password stays off the command line:
 
 ```sh
@@ -385,8 +382,8 @@ before the merge.
    the Go release can no longer run on this database. The monitor's role needs `CREATE` on the
    schema and must own those tables: run the checks in [Upgrading from 2.1](#upgrading-from-21) as
    that role, then take a `pg_dump` of the database.
-4. Give the hub the same `SEI_URL`, `SEI_USERNAME` and `SEI_ORG` as the old `.env`, with the
-   `SEI__` prefix, and point `SEI__DATABASE_URL` at the old database.
+4. Give the monitor's page in the hub the same `SEI_URL`, `SEI_USERNAME` and `SEI_ORG` as the old
+   `.env`, and point `DATABASE_URL` at the old database.
 5. Stop the Go release, then start the hub. Go keeps checking SEI until it stops, and events it
    detects between step 2 and the stop are never announced, so do both close together.
 6. The monitor reads the database as Go left it: no new account, no new baseline, no repeated
@@ -488,8 +485,7 @@ The monitor was checked against the Go release's own output. These differences a
 - A secret that is not valid UTF-8 (the password or `DATABASE_URL`) is refused without showing it.
   Go used the raw bytes.
 - `SEI_PASSWORD_FILE`, `SEI_PASSWORD_CMD` and `DATABASE_URL_FILE` are gone, and a missing password
-  reads `SEI_PASSWORD is required`. Under the hub, `SEI__SEI_PASSWORD_FILE` and
-  `SEI__DATABASE_URL_FILE` still work, because the hub reads the file.
+  reads `SEI_PASSWORD is required`.
 - `LOG_LEVEL` takes only the four level names. Go also took slog's offsets, such as `info-4`.
 - A database error reads `error returned from database: <message>`, followed by the server's
   detail and hint when it sends them. Go's error carried pgx's

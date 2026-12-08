@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A monitor for monitor-hub. It logs in to SEI through SEI's REST module (`mod-wssei`) with the owner's
 account, lists the processes of the watched units every `POLL_INTERVAL`, and records what changed as
 events in Postgres. The hub reads those events and sends the notifications. The monitor is written in
-Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.7.1`)
+Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.10.1`)
 and speaks the hub's monitor protocol 1.
 
 The hub's executor runs the image in a container of its own, as user 65532 with a read-only root
@@ -99,7 +99,7 @@ skipping.
 - `tests/support/proxy.rs` is a TCP proxy that stops forwarding when told to. Two lock tests in
   `tests/store.rs` use it and wait out the whole 30 s loss limit, so that binary takes about 33 s.
 - The conformance command for `tests/conformance.rs`: the binary named by `MONITOR_CONFORMANCE`, or
-  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.9.1`, which also checks
+  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.12.1`, which also checks
   `Watch` on the real binary, and `settings.json` and `validate-settings` in the repository's
   directory.
 - `tests/settings.rs` runs the SDK testkit on the same file and validator, and checks that
@@ -147,8 +147,7 @@ test that reads the list prints the command that regenerates it.
 
 ## Configuration
 
-Under monitor-hub, set these in the hub's `.env` with the `SEI__` prefix (`SEI__SEI_URL` and so
-on). `settings.json` (embedded as `config::SETTINGS`) declares each one as a top-level field named
+Under monitor-hub, set these on the monitor's page in the hub. `settings.json` (embedded as `config::SETTINGS`) declares each one as a top-level field named
 after it in lower case, with `env` set to the variable's name. The monitor never reads a `.env`.
 
 The configuration is one document. `config::load_document` calls the SDK's
@@ -185,7 +184,7 @@ are still read from the process environment.
     A database that trusts the role still needs a password in the URL, and Postgres ignores it.
   - Whatever else the URL leaves out, sqlx takes from the `PG*` variables (`PGPORT`, `PGUSER`,
     `PGDATABASE`, `PGOPTIONS`, `PGSSLMODE` and the rest), then the user from the system account.
-    Under the hub the `PG*` variables only arrive when set as `SEI__PG*`.
+    Under the hub the `PG*` variables do not arrive.
   - The monitor connects without TLS. `sslmode=disable`, `allow` and `prefer` connect in plain
     text; `require`, `verify-ca` and `verify-full` fail at once.
   - These are refused with `DATABASE_URL is not a valid Postgres address`, which never repeats the
@@ -215,12 +214,11 @@ are still read from the process environment.
   `RETURN_WARNING_DAYS + 2` unless 0), `NOTIFICATION_DETAIL` (`minimal` or `full`), `LOG_LEVEL`
   (`info`).
 
-The secrets come only as values. Under the hub, `SEI__SEI_PASSWORD_FILE` and
-`SEI__DATABASE_URL_FILE` name a file that the hub reads and puts in the document, so the monitor
-never reads a file for a setting. There is no password command.
+The secrets come only as values in the document, so the monitor never reads a file for a setting.
+There is no password command.
 
 Under the hub the environment holds `MONITOR_HUB_CONFIG_FILE`, `MONITOR_HUB_DATA_DIR=/data`, the
-hub's `TZ`, go-plugin's variables and every `SEI__` variable no field declares, without the prefix.
+hub's `TZ` and go-plugin's variables.
 The hub passes neither `PATH` nor `TMPDIR`, and the monitor needs neither. It ignores `TZ` and the
 data directory, keeps all its state in Postgres, and runs no external program.
 

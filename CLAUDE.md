@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A monitor for monitor-hub. It logs in to SEI through SEI's REST module (`mod-wssei`) with the owner's
 account, lists the processes of the watched units every `POLL_INTERVAL`, and records what changed as
 events in Postgres. The hub reads those events and sends the notifications. The monitor is written in
-Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.10.1`)
+Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.10.2`)
 and speaks the hub's monitor protocol 1.
 
 The hub's executor runs the image in a container of its own, as user 65532 with a read-only root

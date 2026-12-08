@@ -54,3 +54,5 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          secrets: |
+            monitor_hub_token=${{ secrets.MONITOR_HUB_TOKEN }}

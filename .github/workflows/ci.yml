@@ -17,8 +17,15 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Give git access to monitor-hub
+        env:
+          MONITOR_HUB_TOKEN: ${{ secrets.MONITOR_HUB_TOKEN }}
+        run: git config --global url."https://x-access-token:${MONITOR_HUB_TOKEN}@github.com/ItzTas/monitor-hub".insteadOf https://github.com/ItzTas/monitor-hub
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
@@ -50,8 +57,15 @@ jobs:
           --health-retries 20
     env:
       TEST_DATABASE_URL: postgres://sei_monitor:sei_monitor@localhost:5432/sei_monitor?sslmode=disable
+      GOPRIVATE: github.com/ItzTas/monitor-hub
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Give git access to monitor-hub
+        env:
+          MONITOR_HUB_TOKEN: ${{ secrets.MONITOR_HUB_TOKEN }}
+        run: git config --global url."https://x-access-token:${MONITOR_HUB_TOKEN}@github.com/ItzTas/monitor-hub".insteadOf https://github.com/ItzTas/monitor-hub
 
       - name: Install the Rust toolchain
         run: rustup toolchain install

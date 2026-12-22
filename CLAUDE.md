@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A monitor for monitor-hub. It logs in to SEI through SEI's REST module (`mod-wssei`) with the owner's
 account, lists the processes of the watched units every `POLL_INTERVAL`, and records what changed as
 events in Postgres. The hub reads those events and sends the notifications. The monitor is written in
-Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.10.2`)
+Rust on the monitor-hub SDK (`monitor-hub-sdk`, git tag `sdk-rust/v0.12.2`)
 and speaks the hub's monitor protocol 1.
 
 The hub's executor runs the image in a container of its own, as user 65532 with a read-only root
@@ -99,7 +99,7 @@ skipping.
 - `tests/support/proxy.rs` is a TCP proxy that stops forwarding when told to. Two lock tests in
   `tests/store.rs` use it and wait out the whole 30 s loss limit, so that binary takes about 33 s.
 - The conformance command for `tests/conformance.rs`: the binary named by `MONITOR_CONFORMANCE`, or
-  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.12.1`, which also checks
+  else `go install` of `monitor-conformance` at the SDK's Go tag `sdk-go/v0.14.2`, which also checks
   `Watch` on the real binary, and `settings.json` and `validate-settings` in the repository's
   directory.
 - `tests/settings.rs` runs the SDK testkit on the same file and validator, and checks that
